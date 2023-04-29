@@ -6,6 +6,7 @@
 time_t time(time_t *timer) {
   time_t ret;
   SYSCALL_RET(__NR_time, ret, "r"(timer));
+  SET_ERRNO(ret);
   return ret;
 }
 
@@ -14,7 +15,8 @@ time_t time(time_t *timer) {
 
 time_t time(time_t *timer) {
   struct timespec ts;
-  clock_gettime(CLOCK_REALTIME, &ts);
+  if (clock_gettime(CLOCK_REALTIME, &ts) < 0)
+    return (time_t)-1;
   if (timer != NULL)
     *timer = ts.tv_sec;
   return ts.tv_sec;

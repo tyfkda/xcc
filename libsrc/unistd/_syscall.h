@@ -51,6 +51,7 @@
 #define __NR_ioctl   16
 #define __NR_pipe    22
 #define __NR_dup     32
+#define __NR_dup2    33
 #define __NR_getpid  39
 #define __NR_fork    57
 #define __NR_execve  59
@@ -63,12 +64,14 @@
 #define __NR_mkdir   83
 #define __NR_rmdir   84
 #define __NR_unlink  87
+#define __NR_readlink  89
 #define __NR_chmod   90
 #define __NR_getppid 110
 #define __NR_time    201
 #define __NR_clock_gettime  228
 #define __NR_mkdirat     258
 #define __NR_newfstatat  262
+#define __NR_readlinkat  267
 
 #elif defined(__aarch64__)
 
@@ -77,14 +80,6 @@
         "mov x8, %0\n" /* immediate range limited (12bit) */ \
         "svc #0" \
         : /* no output */ \
-        : "r"(no), ## __VA_ARGS__)
-
-#define SYSCALL_RET(no, ret, ...) \
-    __asm volatile( \
-        "mov x8, %1\n" /* immediate range limited (12bit) */ \
-        "svc #0\n" \
-        "mov %0, x0\n" \
-        : "=r"(ret) \
         : "r"(no), ## __VA_ARGS__)
 
 #define SYSCALL_RETW(no, ret, ...) \
@@ -123,6 +118,7 @@
 //#define __NR_ioctl   16
 #define __NR_pipe2    59
 #define __NR_dup     23
+#define __NR_dup3    24
 #define __NR_getpid  172
 #define __NR_getppid 173
 #define __NR_clone    220
@@ -139,6 +135,7 @@
 #define __NR_fchmodat   53
 #define __NR_clock_gettime  113
 #define __NR_mkdirat     34
+#define __NR_readlinkat  78
 #define __NR_newfstatat  79
 
 #elif defined(__riscv)
@@ -148,7 +145,7 @@
         "li a7, %0\n" /* immediate only */ \
         "ecall" \
         : /* no output*/ \
-        : "ri"(no), ## __VA_ARGS__)
+        : "i"(no), ## __VA_ARGS__)
 
 #define SYSCALL_RET(no, ret, ...) \
     __asm volatile( \
@@ -156,10 +153,11 @@
         "ecall\n" \
         "mv %0, a0" \
         : "=r"(ret) \
-        : "ri"(no), ## __VA_ARGS__)
+        : "i"(no), ## __VA_ARGS__)
 
 #define __NR_getcwd    17
 #define __NR_dup       23
+#define __NR_dup3      24
 #define __NR_getpid    172
 #define __NR_getppid   173
 #define __NR_chdir     49
@@ -178,12 +176,14 @@
 #define __NR_execve    221
 #define __NR_wait4     260
 #define __NR_fstat     80
-#define __NR_fstatat   79
+#define __NR_fchmod    52
 #define __NR_fchmodat   53
-#define __NR_clock_gettime  403
+#define __NR_clock_gettime  113
 #define __NR_mkdirat   34
 #define __NR_unlinkat  35
 #define __NR_renameat  38
+#define __NR_readlinkat  78
+#define __NR_newfstatat  79
 
 #else
 #error unknown

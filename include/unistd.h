@@ -44,9 +44,13 @@ void *sbrk(intptr_t increment);
 #if !defined(__wasm)
 int unlinkat(int dirfd, const char *pathname, int flags);
 int dup(int);
+int dup2(int oldfd, int newfd);
+int dup3(int oldfd, int newfd, int flags);
 int pipe(int*);
 int pipe2(int *pipefd, int flag);
 int isatty(int fd);
+ssize_t readlink(const char *pathname, char *buf, size_t bufsiz);
+ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz);
 
 pid_t fork(void);
 long clone3(struct clone_args *cl_args, size_t size);
