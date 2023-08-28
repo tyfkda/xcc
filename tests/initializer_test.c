@@ -14,8 +14,7 @@
 
 #include "./xtest.h"
 
-extern void dump_expr(FILE *fp, Expr *expr);
-extern void dump_init(FILE *fp, const Initializer *init);
+extern int dump_init(FILE *fp, const Initializer *init);
 
 static bool same_expr(const Expr *expr1, const Expr *expr2) {
   if (expr1->kind != expr2->kind)

@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <inttypes.h>  // PRId64, PRIdPTR
+#include <printf.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,9 +26,9 @@ extern void install_builtins(Vector *decls);
 
 static const char *kSize[] = {".b", ".w", ".d", ""};
 
-static void dump_vvreg(FILE *fp, VReg *vreg) {
+static int dump_vvreg(FILE *fp, VReg *vreg) {
   if (vreg->original == vreg) {
-    fprintf(fp, "V%d%s", vreg->virt, kSize[vreg->vsize]);
+    return fprintf(fp, "V%d%s", vreg->virt, kSize[vreg->vsize]);
   } else {
     Vector *versions = curra->vreg_table[vreg->original->virt];
     int version;
@@ -44,50 +45,97 @@ static void dump_vvreg(FILE *fp, VReg *vreg) {
       *(--p) = 'a' + (version % 26);
       version /= 26;
     } while (version > 0);
-    fprintf(fp, "v%d%s%s", vreg->original->virt, p, kSize[vreg->vsize]);
+    return fprintf(fp, "v%d%s%s", vreg->original->virt, p, kSize[vreg->vsize]);
   }
 }
 
-static void dump_vreg(FILE *fp, VReg *vreg) {
+static int dump_vreg(FILE *fp, VReg *vreg) {
   assert(vreg != NULL);
   if (vreg->flag & VRF_CONST) {
 #ifndef __NO_FLONUM
     if (vreg->flag & VRF_FLONUM) {
-      fprintf(fp, "(%gf)", vreg->flonum.value);
-      return;
+      return fprintf(fp, "(%gf)", vreg->flonum.value);
     }
 #endif
-    fprintf(fp, "(%" PRId64 ")", vreg->fixnum);
+    return fprintf(fp, "(%" PRId64 ")", vreg->fixnum);
   } else if (vreg->phys >= 0) {
     assert(!(vreg->flag & VRF_SPILLED));
     char regtype = 'R';
     if (vreg->flag & VRF_FLONUM)
       regtype = 'F';
-    fprintf(fp, "%c%d%s<v%d>", regtype, vreg->phys, kSize[vreg->vsize], vreg->virt);
+    return fprintf(fp, "%c%d%s<v%d>", regtype, vreg->phys, kSize[vreg->vsize], vreg->virt);
   } else {
-    dump_vvreg(fp, vreg);
+    return dump_vvreg(fp, vreg);
   }
 }
 
-static void dump_vreg2(FILE *fp, VReg *vreg) {
+static int dump_vreg2(FILE *fp, VReg *vreg) {
   if (vreg->flag & VRF_SPILLED) {
-    fprintf(fp, "spilled(v%d)", vreg->virt);
+    return fprintf(fp, "spilled(v%d)", vreg->virt);
   } else {
-    dump_vreg(fp, vreg);
+    return dump_vreg(fp, vreg);
   }
 }
 
-static void dump_vregs(FILE *fp, const char *title, Vector *regs, bool newline) {
-  fprintf(fp, "%s=[", title);
+static int dump_vregs(FILE *fp, const char *title, Vector *regs, bool newline) {
+  int n = fprintf(fp, "%s=[", title);
   for (int i = 0; i < regs->len; ++i) {
     VReg *vreg = regs->data[i];
-    fprintf(fp, "%s%d", i == 0 ? "" : ",", vreg->virt);
+    n += fprintf(fp, "%s%d", i == 0 ? "" : ",", vreg->virt);
   }
   if (newline)
-    fprintf(fp, "]\n");
+    n += fprintf(fp, "]\n");
   else
-    fprintf(fp, "]");
+    n += fprintf(fp, "]");
+  return n;
 }
+
+////////////////////////////////////////////////
+
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#endif
+
+#ifndef __APPLE__
+#ifdef __GNUC__
+#pragma GCC diagnostic ignored "-Wformat"
+#pragma GCC diagnostic ignored "-Wformat-extra-args"
+#endif
+
+#define FPRINTF  fprintf
+#define REGISTER_PRINTF_SPECIFIER  register_printf_specifier
+#define UNREGISTER_PRINTF_SPECIFIER(spec)  register_printf_specifier(spec, NULL, NULL)
+#define GLUE_PRINTF_ARGINFO_FUNC(specfn)
+#else
+#include <alloca.h>
+static printf_domain_t g_domain;
+#define FPRINTF(fp, ...)  fxprintf(fp, g_domain, NULL, __VA_ARGS__)
+#define REGISTER_PRINTF_SPECIFIER(spec, render, arginfo)  \
+    register_printf_domain_function(g_domain, spec, render, arginfo ## _glue, NULL)
+#define UNREGISTER_PRINTF_SPECIFIER(spec)  \
+    register_printf_domain_function(g_domain, spec, NULL, NULL, NULL)
+#define GLUE_PRINTF_ARGINFO_FUNC(specfn)  \
+    static int specfn ## _glue(const struct printf_info *info, size_t n, int *argtypes) { \
+        int *psize = alloca(n * sizeof(*psize)); return specfn(info, n, argtypes, psize); }
+#endif
+
+static int print_vreg_fn(FILE *stream, const struct printf_info *info, const void *const *args) {
+  UNUSED(info);
+  VReg *vreg = *((VReg**)args[0]);
+  return dump_vreg(stream, vreg);
+}
+
+static int print_single_pointer_arginfo(const struct printf_info *info, size_t n, int *argtypes, int *psize) {
+  UNUSED(info);
+  if (n > 0) {
+    argtypes[0] = PA_POINTER;
+    psize[0] = sizeof(void*);
+  }
+  return 1;
+}
+GLUE_PRINTF_ARGINFO_FUNC(print_single_pointer_arginfo)
+
+////////////////////////////////////////////////
 
 static void dump_ir(FILE *fp, IR *ir) {
   static char *kOps[] = {
@@ -117,56 +165,56 @@ static void dump_ir(FILE *fp, IR *ir) {
     break;
   }
 
+  static const char *kOpStr[] = {
+    [IR_ADD] = "+", [IR_SUB] = "-", [IR_MUL] = "*", [IR_DIV] = "/", [IR_MOD] = "%",
+    [IR_BITAND] = "&", [IR_BITOR] = "|", [IR_BITXOR] = "^", [IR_LSHIFT] = "<<", [IR_RSHIFT] = ">>",
+    [IR_NEG] = "-", [IR_BITNOT] = "~",
+  };
   switch (ir->kind) {
-  case IR_BOFS:   { int64_t offset = ir->bofs.frameinfo->offset + ir->bofs.offset; dump_vreg(fp, ir->dst); fprintf(fp, " = &[rbp %c %" PRId64 "]\n", offset >= 0 ? '+' : '-', offset > 0 ? offset : -offset); } break;
-  case IR_IOFS:   dump_vreg(fp, ir->dst); fprintf(fp, " = &%.*s", NAMES(ir->iofs.label)); if (ir->iofs.offset != 0) { int64_t offset = ir->iofs.offset; fprintf(fp, " %c %" PRId64, offset >= 0 ? '+' : '-', offset > 0 ? offset : -offset); } fprintf(fp, "\n"); break;
-  case IR_SOFS:   dump_vreg(fp, ir->dst); fprintf(fp, " = &[rsp %c %" PRId64 "]\n", ir->opr1->fixnum >= 0 ? '+' : '-', ir->opr1->fixnum > 0 ? ir->opr1->fixnum : -ir->opr1->fixnum); break;
-  case IR_LOAD:   dump_vreg(fp, ir->dst); fprintf(fp, " = ["); dump_vreg(fp, ir->opr1); if (ir->load.offset != 0) fprintf(fp, " %+" PRId64 "]\n", ir->load.offset); fprintf(fp, "]\n"); break;
-  case IR_LOAD_S: dump_vreg(fp, ir->dst); fprintf(fp, " = [v%d]\n", ir->opr1->virt); break;
-  case IR_STORE:  fprintf(fp, "["); dump_vreg(fp, ir->opr2); fprintf(fp, "] = "); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_STORE_S:fprintf(fp, "[v%d] = ", ir->opr2->virt); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_ADD:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " + "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_SUB:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " - "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_MUL:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " * "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_DIV:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " / "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_MOD:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " %% "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_BITAND: dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " & "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_BITOR:  dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " | "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_BITXOR: dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " ^ "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_LSHIFT: dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " << "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_RSHIFT: dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, " >> "); dump_vreg(fp, ir->opr2); fprintf(fp, "\n"); break;
-  case IR_COND:   dump_vreg(fp, ir->dst); fprintf(fp, " = "); if (ir->cond.kind != COND_ANY && ir->cond.kind != COND_NONE) {dump_vreg(fp, ir->opr1); fprintf(fp, " %s ", kCond2[ir->cond.kind]); dump_vreg(fp, ir->opr2);} fprintf(fp, "\n"); break;
-  case IR_NEG:    dump_vreg(fp, ir->dst); fprintf(fp, " = -"); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_BITNOT: dump_vreg(fp, ir->dst); fprintf(fp, " = ~"); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_CAST:   dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_MOV:    dump_vreg(fp, ir->dst); fprintf(fp, " = "); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_RESULT: if (ir->dst != NULL) { dump_vreg(fp, ir->dst); fprintf(fp, " = "); } dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
-  case IR_JMP:    if (ir->jmp.cond != COND_ANY && ir->jmp.cond != COND_NONE) {dump_vreg(fp, ir->opr1); fprintf(fp, ", "); dump_vreg(fp, ir->opr2); fprintf(fp, ", ");} fprintf(fp, "%.*s\n", NAMES(ir->jmp.bb->label)); break;
+  case IR_BOFS:   { int64_t offset = ir->bofs.frameinfo->offset + ir->bofs.offset; FPRINTF(fp, "%R = &[rbp %c %" PRId64 "]\n", ir->dst, offset >= 0 ? '+' : '-', offset > 0 ? offset : -offset); } break;
+  case IR_IOFS:   FPRINTF(fp, "%R = &%.*s", ir->dst, NAMES(ir->iofs.label)); if (ir->iofs.offset != 0) { int64_t offset = ir->iofs.offset; fprintf(fp, " %c %" PRId64, offset >= 0 ? '+' : '-', offset > 0 ? offset : -offset); } fprintf(fp, "\n"); break;
+  case IR_SOFS:   FPRINTF(fp, "%R = &[rsp %c %" PRId64 "]\n", ir->dst, ir->opr1->fixnum >= 0 ? '+' : '-', ir->opr1->fixnum > 0 ? ir->opr1->fixnum : -ir->opr1->fixnum); break;
+  case IR_LOAD:   FPRINTF(fp, "%R = [%R", ir->dst, ir->opr1); if (ir->load.offset != 0) fprintf(fp, " %+" PRId64, ir->load.offset); fprintf(fp, "]\n"); break;
+  case IR_LOAD_S: FPRINTF(fp, "%R = [v%d]\n", ir->dst, ir->opr1->virt); break;
+  case IR_STORE:  FPRINTF(fp, "[%R] = %R\n", ir->opr2, ir->opr1); break;
+  case IR_STORE_S:FPRINTF(fp, "[v%d] = %R\n", ir->opr2->virt, ir->opr1); break;
+  case IR_ADD: case IR_SUB: case IR_MUL: case IR_DIV: case IR_MOD:
+  case IR_BITAND: case IR_BITOR: case IR_BITXOR: case IR_LSHIFT: case IR_RSHIFT:
+    FPRINTF(fp, "%R = %R %s %R\n", ir->dst, ir->opr1, kOpStr[ir->kind], ir->opr2);
+    break;
+  case IR_COND:   FPRINTF(fp, "%R = ", ir->dst); if (ir->cond.kind != COND_ANY && ir->cond.kind != COND_NONE) FPRINTF(fp, "%R %s %R", ir->opr1, kCond2[ir->cond.kind], ir->opr2); fprintf(fp, "\n"); break;
+  case IR_NEG: case IR_BITNOT:
+    FPRINTF(fp, "%R = %s%R\n", ir->dst, kOpStr[ir->kind], ir->opr1); break;
+  case IR_CAST:   FPRINTF(fp, "%R = %R\n", ir->dst, ir->opr1); break;
+  case IR_MOV:    FPRINTF(fp, "%R = %R\n", ir->dst, ir->opr1); break;
+  case IR_RESULT: if (ir->dst != NULL) { FPRINTF(fp, "%R = ", ir->dst); } FPRINTF(fp, "%R\n", ir->opr1); break;
+  case IR_JMP:    if (ir->jmp.cond != COND_ANY && ir->jmp.cond != COND_NONE) {FPRINTF(fp, "%R, %R, ", ir->opr1, ir->opr2);} fprintf(fp, "%.*s\n", NAMES(ir->jmp.bb->label)); break;
   case IR_TJMP:
-    dump_vreg(fp, ir->opr1);
+    FPRINTF(fp, "%R", ir->opr1);
     for (size_t i = 0; i < ir->tjmp.len; ++i)
       fprintf(fp, "%s%.*s", i == 0 ? ", [" : ", ", NAMES(((BB*)ir->tjmp.bbs[i])->label));
     fprintf(fp, "]");
-    if (ir->opr2 != NULL) {fprintf(fp, " (tmp="); dump_vreg(fp, ir->opr2); fprintf(fp, ")");}
+    if (ir->opr2 != NULL)
+      FPRINTF(fp, " (tmp=%R)", ir->opr2);
     fprintf(fp, "\n");
     break;
-  case IR_PUSHARG: fprintf(fp, "%d, ", ir->pusharg.index); dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
+  case IR_PUSHARG: FPRINTF(fp, "%d, %R\n", ir->pusharg.index, ir->opr1); break;
   case IR_CALL:
-    if (ir->dst != NULL) { dump_vreg(fp, ir->dst); fprintf(fp, " = "); }
+    if (ir->dst != NULL) { FPRINTF(fp, "%R = ", ir->dst); }
     if (ir->call->label != NULL) {
-      fprintf(fp, "%.*s(args=#%d)\n", NAMES(ir->call->label), ir->call->reg_arg_count);
+      fprintf(fp, "%.*s", NAMES(ir->call->label));
     } else {
-      fprintf(fp, "*"); dump_vreg(fp, ir->opr1); fprintf(fp, "(args=#%d)\n", ir->call->reg_arg_count);
+      FPRINTF(fp, "*%R", ir->opr1);
     }
+    fprintf(fp, "(args=#%d)\n", ir->call->reg_arg_count);
     break;
-  case IR_SUBSP:  dump_vreg(fp, ir->opr1); fprintf(fp, "\n"); break;
+  case IR_SUBSP:  FPRINTF(fp, "%R\n", ir->opr1); break;
   case IR_KEEP:
-    if (ir->dst != NULL) { fprintf(fp, "dst:"); dump_vreg(fp, ir->dst); fprintf(fp, ", "); }
+    if (ir->dst != NULL) { FPRINTF(fp, "dst:%R, ", ir->dst); }
     if (ir->opr1 != NULL) {
-      dump_vreg(fp, ir->opr1);
+      FPRINTF(fp, "%R", ir->opr1);
       if (ir->opr2 != NULL) {
-        fprintf(fp, ", ");
-        dump_vreg(fp, ir->opr2);
+        FPRINTF(fp, ", %R", ir->opr2);
       }
     }
     fprintf(fp, "\n");
@@ -174,8 +222,7 @@ static void dump_ir(FILE *fp, IR *ir) {
   case IR_ASM:
     {
       if (ir->dst != NULL) {
-        dump_vreg(fp, ir->dst);
-        fprintf(fp, " = ");
+        FPRINTF(fp, "%R = ", ir->dst);
       }
       fprintf(fp, "[\n");
       Vector *templates = ir->asm_.templates;
@@ -423,6 +470,15 @@ int main(int argc, char *argv[]) {
     }
   }
 
+#ifdef __APPLE__
+  g_domain = new_printf_domain();
+  if (g_domain == NULL) {
+    fprintf(stderr, "new_printf_domain failed\n");
+    return 1;
+  }
+#endif
+  REGISTER_PRINTF_SPECIFIER('R', print_vreg_fn, print_single_pointer_arginfo);
+
   // Compile.
   Vector *toplevel = new_vector();
   init_compiler(toplevel);
@@ -445,5 +501,14 @@ int main(int argc, char *argv[]) {
 
   do_dump_ir(toplevel);
 
+  UNREGISTER_PRINTF_SPECIFIER('R');
+#ifdef __APPLE__
+  free_printf_domain(g_domain);
+#endif
+
   return 0;
 }
+
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif

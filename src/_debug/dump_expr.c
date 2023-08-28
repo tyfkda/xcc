@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <inttypes.h>  // PRId64, PRIu64
+#include <printf.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ast.h"
@@ -13,7 +15,86 @@
 #include "util.h"
 #include "var.h"
 
-void dump_expr(FILE *fp, Expr *expr);
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+
+int dump_init(FILE *fp, const Initializer *init);
+int dump_expr(FILE *fp, Expr *expr);
+
+////////////////////////////////////////////////
+
+#ifndef __APPLE__
+#ifdef __GNUC__
+#pragma GCC diagnostic ignored "-Wformat"
+#pragma GCC diagnostic ignored "-Wformat-extra-args"
+#endif
+
+#define FPRINTF  fprintf
+#define REGISTER_PRINTF_SPECIFIER  register_printf_specifier
+#define UNREGISTER_PRINTF_SPECIFIER(spec)  register_printf_specifier(spec, NULL, NULL)
+#define GLUE_PRINTF_ARGINFO_FUNC(specfn)
+#else
+#include <alloca.h>
+static printf_domain_t g_domain;
+#define FPRINTF(fp, ...)  fxprintf(fp, g_domain, NULL, __VA_ARGS__)
+#define REGISTER_PRINTF_SPECIFIER(spec, render, arginfo)  \
+    register_printf_domain_function(g_domain, spec, render, arginfo ## _glue, NULL)
+#define UNREGISTER_PRINTF_SPECIFIER(spec)  \
+    register_printf_domain_function(g_domain, spec, NULL, NULL, NULL)
+#define GLUE_PRINTF_ARGINFO_FUNC(specfn)  \
+    static int specfn ## _glue(const struct printf_info *info, size_t n, int *argtypes) { \
+        int *psize = alloca(n * sizeof(*psize)); return specfn(info, n, argtypes, psize); }
+#endif
+
+static int print_init_fn(FILE *stream, const struct printf_info *info, const void *const *args) {
+  UNUSED(info);
+  Initializer *init = *((Initializer**)args[0]);
+  return dump_init(stream, init);
+}
+
+static int print_expr_fn(FILE *stream, const struct printf_info *info, const void *const *args) {
+  UNUSED(info);
+  Expr *expr = *((Expr**)args[0]);
+  return dump_expr(stream, expr);
+}
+
+static int print_type_fn(FILE *stream, const struct printf_info *info, const void *const *args) {
+  UNUSED(info);
+  Type *type = *((Type**)args[0]);
+  return print_type(stream, type);
+}
+
+static int print_single_pointer_arginfo(const struct printf_info *info, size_t n, int *argtypes, int *psize) {
+  UNUSED(info);
+  if (n > 0) {
+    argtypes[0] = PA_POINTER;
+    psize[0] = sizeof(void*);
+  }
+  return 1;
+}
+GLUE_PRINTF_ARGINFO_FUNC(print_single_pointer_arginfo)
+
+static void init_printf_specifiers(void) {
+  static bool initialized;
+  if (initialized)
+    return;
+  initialized = true;
+
+#ifdef __APPLE__
+  g_domain = new_printf_domain();
+  if (g_domain == NULL) {
+    fprintf(stderr, "new_printf_domain failed\n");
+    exit(1);
+  }
+#endif
+  REGISTER_PRINTF_SPECIFIER('I', print_init_fn, print_single_pointer_arginfo);
+  REGISTER_PRINTF_SPECIFIER('V', print_expr_fn, print_single_pointer_arginfo);
+  REGISTER_PRINTF_SPECIFIER('T', print_type_fn, print_single_pointer_arginfo);
+}
+
+////////////////////////////////////////////////
 
 static const char *table[] = {
   [EX_ADD] = "+",
@@ -47,71 +128,72 @@ static const char *table[] = {
   // [EX_CAST] = "",
 };
 
-static const char incdec[][3] = {"++", "--"};
+int dump_init(FILE *fp, const Initializer *init) {
+  init_printf_specifiers();
 
-void dump_init(FILE *fp, const Initializer *init) {
   if (init == NULL) {
-    fprintf(fp, "NULL");
-    return;
+    return fprintf(fp, "NULL");
   }
 
+  int total = 0;
   switch (init->kind) {
   case IK_SINGLE:
-    dump_expr(fp, init->single);
+    total = dump_expr(fp, init->single);
     break;
   case IK_MULTI:
     {
-      fprintf(fp, "{");
+      total = fprintf(fp, "{");
       Vector *multi = init->multi;
+      const char *sep = "";
       for (int i = 0; i < multi->len; ++i) {
-        if (i != 0)
-          fprintf(fp, ", ");
-        dump_init(fp, multi->data[i]);
+        total += FPRINTF(fp, "%s%I", sep, multi->data[i]);
+        sep = ", ";
       }
-      fprintf(fp, "}");
+      total += fprintf(fp, "}");
     }
     break;
   case IK_DOT:
-    fprintf(fp, ".%.*s=", NAMES(init->dot.name));
-    dump_init(fp, init->dot.value);
+    total = FPRINTF(fp, ".%.*s=%I", NAMES(init->dot.name), init->dot.value);
     break;
   case IK_BRKT:
-    fprintf(fp, "[%zu]=", init->bracket.index);
-    dump_init(fp, init->bracket.value);
+    total = FPRINTF(fp, "[%zu]=%I", init->bracket.index, init->bracket.value);
     break;
   }
+  return total;
 }
 
-static void dump_args(FILE *fp, Vector *args) {
-  fprintf(fp, "(");
-  for (int i = 0; i < args->len; ++i) {
-    if (i != 0)
-      fputs(", ", fp);
-    dump_expr(fp, args->data[i]);
-  }
-  fprintf(fp, ")");
+static int dump_args(FILE *fp, Vector *args) {
+  int total = fprintf(fp, "(");
+  for (int i = 0; i < args->len; ++i)
+    total += FPRINTF(fp, "%s%V", i == 0 ? "" : ", ", args->data[i]);
+  total += fprintf(fp, ")");
+  return total;
 }
 
-void dump_expr(FILE *fp, Expr *expr) {
+int dump_expr(FILE *fp, Expr *expr) {
+  init_printf_specifiers();
+
   assert(expr != NULL);
   switch (expr->kind) {
   case EX_FIXNUM:
-    if (is_unsigned(expr->type))
-      fprintf(fp, "%" PRIu64 "U", expr->fixnum);
-    else
-      fprintf(fp, "%" PRId64, expr->fixnum);
-    if (expr->type->kind == TY_FIXNUM) {
-      switch (expr->type->fixnum.kind) {
-      case FX_LONG:
-        fputc('L', fp);
-        break;
-      case FX_LLONG:
-        fputs("LL", fp);
-        break;
-      default: break;
+    {
+      const char *postfix = "";
+      if (expr->type->kind == TY_FIXNUM) {
+        switch (expr->type->fixnum.kind) {
+        case FX_LONG:
+          postfix = "L";
+          break;
+        case FX_LLONG:
+          postfix = "LL";
+          break;
+        default: break;
+        }
       }
+      if (is_unsigned(expr->type))
+        return fprintf(fp, "%" PRIu64 "U%s", expr->fixnum, postfix);
+      else
+        return fprintf(fp, "%" PRId64 "%s", expr->fixnum, postfix);
     }
-    break;
   case EX_FLONUM:
 #ifndef __NO_FLONUM
     {
@@ -125,11 +207,12 @@ void dump_expr(FILE *fp, Expr *expr) {
       case FL_LDOUBLE:  strcat(buf, "L"); break;
       }
       fputs(buf, fp);
+      return strlen(buf);
     }
 #else
     assert(false);
-#endif
     break;
+#endif
   case EX_STR:
     {
       StringBuffer sb;
@@ -137,12 +220,12 @@ void dump_expr(FILE *fp, Expr *expr) {
       sb_append(&sb, "\"", NULL);
       escape_string(expr->str.buf, expr->str.len, &sb);
       sb_append(&sb, "\"", NULL);
-      fputs(sb_to_string(&sb), fp);
+      const char *s = sb_to_string(&sb);
+      fputs(s, fp);
+      return strlen(s);
     }
-    break;
   case EX_VAR:
-    fprintf(fp, "%.*s", NAMES(expr->var.name));
-    break;
+    return fprintf(fp, "%.*s", NAMES(expr->var.name));
   case EX_ADD:
   case EX_SUB:
   case EX_MUL:
@@ -163,34 +246,16 @@ void dump_expr(FILE *fp, Expr *expr) {
   case EX_LOGIOR:
   case EX_ASSIGN:
   case EX_EXPECT:
-    {
-      fprintf(fp, "(");
-      dump_expr(fp, expr->bop.lhs);
-      fprintf(fp, " %s ", table[expr->kind]);
-      dump_expr(fp, expr->bop.rhs);
-      fprintf(fp, ")");
-    }
-    break;
+    return FPRINTF(fp, "(%V %s %V)", expr->bop.lhs, table[expr->kind], expr->bop.rhs);
   case EX_COMMA:
-    {
-      fprintf(fp, "(");
-      dump_expr(fp, expr->bop.lhs);
-      fprintf(fp, ", ");
-      dump_expr(fp, expr->bop.rhs);
-      fprintf(fp, ")");
-    }
-    break;
+    return FPRINTF(fp, "(%V, %V)", expr->bop.lhs, expr->bop.rhs);
 
   case EX_POS:
   case EX_NEG:
   case EX_BITNOT:
   case EX_REF:
   case EX_DEREF:
-    fputs(table[expr->kind], fp);
-    fprintf(fp, "(");
-    dump_expr(fp, expr->unary.sub);
-    fprintf(fp, ")");
-    break;
+    return FPRINTF(fp, "%s(%V)", table[expr->kind], expr->unary.sub);
   case EX_PREINC:
   case EX_PREDEC:
   case EX_POSTINC:
@@ -198,80 +263,59 @@ void dump_expr(FILE *fp, Expr *expr) {
     {
 #define IS_POST(expr)  ((expr)->kind >= EX_POSTINC)
 #define IS_DEC(expr)   (((expr)->kind - EX_PREINC) & 1)
-      if (!IS_POST(expr))
-        fputs(incdec[IS_DEC(expr)], fp);
+      static const char *table[][2] = {{"", "++"}, {"", "--"}};
+      const char **p = table[IS_DEC(expr)];
+      int i = IS_POST(expr);
       Expr *target = expr->unary.sub;
-      if (target->kind != EX_VAR)
-        fputc('(', fp);
-      dump_expr(fp, target);
-      if (target->kind != EX_VAR)
-        fputc(')', fp);
-      if (IS_POST(expr))
-        fputs(incdec[IS_DEC(expr)], fp);
+      if (target->kind == EX_VAR) {
+        return FPRINTF(fp, "%s%V%s", p[1 - i], target, p[i]);
+      } else {
+        return FPRINTF(fp, "%s(%V)%s", p[1 - i], target, p[i]);
+      }
 #undef IS_POST
 #undef IS_DEC
     }
-    break;
   case EX_CAST:
-    fprintf(fp, "(");
-    print_type(fp, expr->type);
-    fprintf(fp, ")");
-    dump_expr(fp, expr->unary.sub);
-    break;
+    return FPRINTF(fp, "(%T)%V", expr->type, expr->unary.sub);
 
   case EX_TERNARY:
-    {
-      fprintf(fp, "(");
-      dump_expr(fp, expr->ternary.cond);
-      fprintf(fp, " ? ");
-      dump_expr(fp, expr->ternary.tval);
-      fprintf(fp, " : ");
-      dump_expr(fp, expr->ternary.fval);
-      fprintf(fp, ")");
-    }
-    break;
+    return FPRINTF(fp, "(%V ? %V : %V)", expr->ternary.cond, expr->ternary.tval, expr->ternary.fval);
 
   case EX_MEMBER:
     {
-      dump_expr(fp, expr->member.target);
-      fputs(expr->token->kind == TK_DOT ? "." : "->", fp);
-      const Name *name = expr->member.info->name;
-      if (name != NULL) {
-        fprintf(fp, "%.*s", NAMES(name));
-      } else {
-        fprintf(fp, "*anonymous*");
-      }
+      int total = FPRINTF(fp, "%V%s", expr->member.target, expr->token->kind == TK_DOT ? "." : "->");
+      const Name *ident = expr->member.ident;
+      if (ident != NULL)
+        total += fprintf(fp, "%.*s", NAMES(ident));
+      else
+        total += fprintf(fp, "*anonymous*");
+      return total;
     }
-    break;
   case EX_FUNCALL:
     {
       Expr *func = expr->funcall.func;
-      if (func->kind == EX_VAR) {
-        fprintf(fp, "%.*s", NAMES(func->var.name));
-      } else {
-        fprintf(fp, "(");
-        dump_expr(fp, func);
-        fprintf(fp, ")");
-      }
-      dump_args(fp, expr->funcall.args);
+      int total;
+      if (func->kind == EX_VAR)
+        total = fprintf(fp, "%.*s", NAMES(func->var.name));
+      else
+        total = FPRINTF(fp, "(%V)", func);
+      total += dump_args(fp, expr->funcall.args);
+      return total;
     }
-    break;
   case EX_INLINED:
-    fprintf(fp, "%.*s", NAMES(expr->inlined.funcname));
-    dump_args(fp, expr->inlined.args);
-    break;
+    {
+      int total = fprintf(fp, "%.*s", NAMES(expr->inlined.funcname));
+      total += dump_args(fp, expr->inlined.args);
+      return total;
+    }
   case EX_COMPLIT:
-    fprintf(fp, "((");
-    print_type(fp, expr->type);
-    fprintf(fp, ")");
-    dump_init(fp, expr->complit.original_init);
-    fprintf(fp, ")");
-    break;
+    return FPRINTF(fp, "((%T)%I)", expr->type, expr->complit.original_init);
   case EX_BLOCK:
     // TODO: Dump statement.
     assert(!"not implemented");
     break;
   }
+  return 0;
 }
 
 #ifndef NO_MAIN_DUMP_EXPR
@@ -280,6 +324,8 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "dump_expr: [declarations] expr...\n");
     return 1;
   }
+
+  init_printf_specifiers();
 
   init_lexer();
   init_global();
@@ -305,11 +351,20 @@ int main(int argc, char *argv[]) {
     FILE *fp = stdout;
     fprintf(fp, "%s : ", source);
     print_type(fp, expr->type);
-    fputs(" => ", fp);
-    dump_expr(fp, expr);
-    fputs("\n", fp);
+    FPRINTF(fp, " => %V\n", expr);
   }
+
+  UNREGISTER_PRINTF_SPECIFIER('I');
+  UNREGISTER_PRINTF_SPECIFIER('V');
+  UNREGISTER_PRINTF_SPECIFIER('T');
+#ifdef __APPLE__
+  free_printf_domain(g_domain);
+#endif
 
   return 0;
 }
+#endif
+
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
 #endif
