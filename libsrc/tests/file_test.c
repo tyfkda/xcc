@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -161,6 +162,212 @@ TEST(fflush_null) {
   }
   // No opened files: still succeeds.
   EXPECT_EQ(0, fflush(NULL));
+}
+
+TEST(setvbuf_unbuffered) {
+  const char fn[] = "tmp_setvbuf_nbf.txt";
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, NULL, _IONBF, 0));
+    EXPECT_EQ(3, fwrite("abc", 1, 3, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(3, st.st_size);
+    }
+    EXPECT_EQ('d', fputc('d', fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(4, st.st_size);
+    }
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  fp = fopen(fn, "r");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, NULL, _IONBF, 0));
+    char buf[8];
+    EXPECT_EQ(2, fread(buf, 1, 2, fp));
+    EXPECT_EQ(0, memcmp(buf, "ab", 2));
+    EXPECT_EQ('c', fgetc(fp));
+    EXPECT_EQ('d', fgetc(fp));
+    EXPECT_EQ(EOF, fgetc(fp));
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
+}
+
+TEST(setvbuf_line_buffered) {
+  const char fn[] = "tmp_setvbuf_lbf.txt";
+  char ubuf[16];
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, ubuf, _IOLBF, sizeof(ubuf)));
+
+    // Without newline, data stays buffered.
+    EXPECT_EQ(5, fwrite("hello", 1, 5, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(0, st.st_size);
+    }
+
+    // Newline triggers flush.
+    EXPECT_EQ('\n', fputc('\n', fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(6, st.st_size);
+    }
+
+    // Filling the buffer triggers flush even without newline.
+    EXPECT_EQ(16, fwrite("0123456789abcdef", 1, 16, fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(22, st.st_size);
+    }
+
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  fp = fopen(fn, "r");
+  if (EXPECT_NOT_NULL(fp)) {
+    char buf[32];
+    EXPECT_EQ(22, fread(buf, 1, sizeof(buf), fp));
+    EXPECT_EQ(0, memcmp(buf, "hello\n0123456789abcdef", 22));
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
+}
+
+TEST(setvbuf_full_buffered) {
+  const char fn[] = "tmp_setvbuf_fbf.txt";
+  char ubuf[16];
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, ubuf, _IOFBF, sizeof(ubuf)));
+
+    // Newline does not trigger flush in full buffering mode.
+    EXPECT_EQ(6, fwrite("hello\n", 1, 6, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(0, st.st_size);
+    }
+
+    // Reaching buffer capacity triggers flush.
+    EXPECT_EQ(10, fwrite("0123456789", 1, 10, fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(16, st.st_size);
+    }
+
+    // Remaining data stays buffered until fflush.
+    EXPECT_EQ(3, fwrite("xyz", 1, 3, fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(16, st.st_size);
+    }
+    EXPECT_EQ(0, fflush(fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(19, st.st_size);
+    }
+
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  fp = fopen(fn, "r");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, ubuf, _IOFBF, sizeof(ubuf)));
+    char buf[32];
+    EXPECT_EQ(19, fread(buf, 1, sizeof(buf), fp));
+    EXPECT_EQ(0, memcmp(buf, "hello\n0123456789xyz", 19));
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
+}
+
+TEST(setvbuf_alloc_and_invalid) {
+  const char fn[] = "tmp_setvbuf_alloc.txt";
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    // Invalid mode.
+    errno = 0;
+    EXPECT_TRUE(setvbuf(fp, NULL, 99, 16) != 0);
+    EXPECT_EQ(EINVAL, errno);
+
+    // User buffer with size 0.
+    char ubuf[8];
+    errno = 0;
+    EXPECT_TRUE(setvbuf(fp, ubuf, _IOFBF, 0) != 0);
+    EXPECT_EQ(EINVAL, errno);
+
+    // NULL buffer with explicit size: library allocates buffer.
+    EXPECT_EQ(0, setvbuf(fp, NULL, _IOFBF, 8));
+    EXPECT_EQ(7, fwrite("1234567", 1, 7, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(0, st.st_size);
+    }
+    EXPECT_EQ('8', fputc('8', fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(8, st.st_size);
+    }
+
+    // NULL buffer with size 0: defaults to BUFSIZ.
+    EXPECT_EQ(0, setvbuf(fp, NULL, _IOLBF, 0));
+    EXPECT_EQ(2, fwrite("ab", 1, 2, fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(8, st.st_size);
+    }
+    EXPECT_EQ('\n', fputc('\n', fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(11, st.st_size);
+    }
+
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  fp = fopen(fn, "r");
+  if (EXPECT_NOT_NULL(fp)) {
+    EXPECT_EQ(0, setvbuf(fp, NULL, _IOFBF, 8));
+    char buf[16];
+    EXPECT_EQ(11, fread(buf, 1, sizeof(buf), fp));
+    EXPECT_EQ(0, memcmp(buf, "12345678ab\n", 11));
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
+}
+
+TEST(setbuf_test) {
+  const char fn[] = "tmp_setbuf.txt";
+
+  // setbuf(fp, NULL) -> unbuffered (_IONBF).
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    setbuf(fp, NULL);
+    EXPECT_EQ(2, fwrite("hi", 1, 2, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(2, st.st_size);
+    }
+    EXPECT_EQ(0, fclose(fp));
+  }
+  EXPECT_EQ(0, remove(fn));
+
+  // setbuf(fp, buf) -> full buffered (_IOFBF) with BUFSIZ.
+  char ubuf[BUFSIZ];
+  fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    setbuf(fp, ubuf);
+    EXPECT_EQ(6, fwrite("line1\n", 1, 6, fp));
+    struct stat st;
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(0, st.st_size);
+    }
+    EXPECT_EQ(0, fflush(fp));
+    if (EXPECT_EQ(0, stat(fn, &st))) {
+      EXPECT_EQ(6, st.st_size);
+    }
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
 }
 
 XTEST_MAIN();

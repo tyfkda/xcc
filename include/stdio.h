@@ -5,12 +5,17 @@
 #include <sys/types.h>  // ssize_t
 
 #define EOF  (-1)
+#define BUFSIZ  (512)
 
 enum {
   SEEK_SET,  // 0
   SEEK_CUR,  // 1
   SEEK_END,  // 2
 };
+
+#define _IOFBF  (0)  // Full buffering.
+#define _IOLBF  (1)  // Line buffering.
+#define _IONBF  (2)  // No buffering.
 
 typedef struct FILE FILE;
 
@@ -82,6 +87,9 @@ int fscanf(FILE *restrict fp, const char *restrict format, ...);
 int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap);
 int sscanf(const char *restrict buffer, const char *restrict format, ...);
 int vsscanf(const char *restrict buffer, const char *restrict format, va_list ap);
+
+void setbuf(FILE *fp, char *buf);
+int setvbuf(FILE *fp, char *buf, int mode, size_t size);
 
 void perror(const char*);
 

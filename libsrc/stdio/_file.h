@@ -3,13 +3,17 @@
 #include "stddef.h"  // size_t
 #include "sys/types.h"  // ssize_t, off64_t
 
-#define FF_BINARY       (1 << 0)
-#define FF_READ         (1 << 1)
-#define FF_WRITE        (1 << 2)
-#define FF_EOF          (1 << 3)
-#define FF_GROWMEM      (1 << 4)
-#define FF_FIFO         (1 << 5)
+#define FF_READ         (1 << 0)
+#define FF_WRITE        (1 << 1)
+#define FF_EOF          (1 << 2)
+#define FF_GROWMEM      (1 << 3)
+#define FF_FIFO         (1 << 4)
+#define FF_BUF_FULL     (1 << 5)
+#define FF_BUF_LINE     (1 << 6)
+#define FF_ALLOC_BUF    (1 << 7)
 #define FF_INITIALIZED  (1 << 15)
+
+#define FF_BUF_MASK     (FF_BUF_FULL | FF_BUF_LINE)
 
 typedef ssize_t (*cookie_read_function_t)(void *cookie, char *buf, size_t size);
 typedef ssize_t (*cookie_write_function_t)(void *cookie, const char *buf, size_t size);

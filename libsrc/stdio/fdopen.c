@@ -3,7 +3,6 @@
 #include "errno.h"
 #include "fcntl.h"  // O_ACCMODE, etc.
 #include "stdlib.h"  // calloc
-#include "string.h"  // strchr
 #include "unistd.h"  // close
 
 #include "_file.h"
@@ -16,6 +15,8 @@ static int _fclose(void *cookie) {
   _remove_opened_file(fp);
   (*fp->flush)(fp);
   close(fp->fd);
+  if (fp->flag & FF_ALLOC_BUF)
+    free(fp->rbuf != NULL ? fp->rbuf : fp->wbuf);
   free(fp);
   return 0;
 }
@@ -23,7 +24,7 @@ static int _fclose(void *cookie) {
 FILE *fdopen(int fd, const char *mode) {
   // TODO: Validate fd.
 
-  int flag = 0;
+  int flag = FF_BUF_FULL;
   int oflag = _detect_open_flag(mode);
   size_t size = sizeof(FILE);
   switch (oflag & O_ACCMODE) {
@@ -32,8 +33,6 @@ FILE *fdopen(int fd, const char *mode) {
   case O_RDWR:    flag |= FF_READ | FF_WRITE; size += RCAPA + WCAPA; break;
   default: break;
   }
-  if (strchr(mode, 'b') != NULL)
-    flag |= FF_BINARY;
 
   FILE *fp = calloc(1, size);
   if (fp == NULL) {

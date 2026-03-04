@@ -4,7 +4,7 @@
 #include "fcntl.h"  // O_ACCMODE, etc.
 #include "stdbool.h"
 #include "stdlib.h"
-#include "string.h"  // strchr
+#include "string.h"  // memcpy
 
 #include "_file.h"
 
@@ -118,8 +118,6 @@ void _fmemopen2(void *buf, size_t size, const char *mode, FILE *fp) {
   case O_RDWR:    flag |= FF_READ | FF_WRITE; break;
   default: break;
   }
-  if (strchr(mode, 'b') != NULL)
-    flag |= FF_BINARY;
   fp->flag = flag;
 
   _add_opened_file(fp);
