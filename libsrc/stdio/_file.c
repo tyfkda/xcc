@@ -50,11 +50,13 @@ ssize_t _fread(void *cookie, char *buf, size_t total) {
     p += d;
   }
 
-  if (total < fp->rcapa * 3 / 4) {
+  if ((fp->flag & FF_BUF_MASK) != 0 && fp->rbuf != NULL && total < fp->rcapa * 3 / 4) {
     // Read more than requested size and store them to the buffer.
     ssize_t len = read(fp->fd, fp->rbuf, fp->rcapa);
+    if (len < 0)
+      return (uintptr_t)(p - (unsigned char*)buf);
     fp->rs = len;
-    size_t n = len < 0 || (size_t)len < total ? (size_t)len : total;
+    size_t n = (size_t)len < total ? (size_t)len : total;
     fp->rp = n;
     if (n > 0) {
       memcpy(p, fp->rbuf, n);
@@ -84,6 +86,21 @@ ssize_t _fread(void *cookie, char *buf, size_t total) {
 ssize_t _fwrite(void *cookie, const char *buf, size_t size) {
   FILE *fp = cookie;
   _finit(fp);
+
+  int bufmode = fp->flag & FF_BUF_MASK;
+  if (bufmode == 0 || fp->wcapa == 0 || fp->wbuf == NULL) {
+    if (fp->wp > 0 && (*fp->flush)(fp) != 0)
+      return EOF;
+    size_t written = 0;
+    while (written < size) {
+      ssize_t n = write(fp->fd, buf + written, size - written);
+      if (n <= 0)
+        return written > 0 ? (ssize_t)written : EOF;
+      written += n;
+    }
+    return written;
+  }
+
   if (fp->wp >= fp->wcapa && (*fp->flush)(fp) != 0)
     return EOF;
 
@@ -91,7 +108,7 @@ ssize_t _fwrite(void *cookie, const char *buf, size_t size) {
     char c = *buf++;
     fp->wbuf[fp->wp++] = c;
     if (fp->wp >= fp->wcapa ||
-        (c == '\n' && !(fp->flag & FF_BINARY))) {
+        (bufmode == FF_BUF_LINE && c == '\n')) {
       if ((*fp->flush)(fp) != 0)
         return i;
     }

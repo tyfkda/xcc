@@ -16,6 +16,8 @@ static int _fclose(void *cookie) {
   _remove_opened_file(fp);
   (*fp->flush)(fp);
   close(fp->fd);
+  if (fp->flag & FF_ALLOC_BUF)
+    free(fp->rbuf != NULL ? fp->rbuf : fp->wbuf);
   free(fp);
   return 0;
 }
@@ -23,7 +25,7 @@ static int _fclose(void *cookie) {
 FILE *fdopen(int fd, const char *mode) {
   // TODO: Validate fd.
 
-  int flag = 0;
+  int flag = FF_BUF_FULL;
   int oflag = _detect_open_flag(mode);
   size_t size = sizeof(FILE);
   switch (oflag & O_ACCMODE) {
