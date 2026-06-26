@@ -144,6 +144,103 @@ TEST(ungetc) {
   }
 }
 
+static void check_ungetc_fseek_ftell(FILE *fp) {
+  // Initial position 0: ungetc at 0 makes ftell and fseek(0, SEEK_CUR) fail,
+  // preserving the pushed-back character.
+  EXPECT_EQ('X', ungetc('X', fp));
+  EXPECT_EQ(-1, ftell(fp));
+  EXPECT_EQ(-1, fseek(fp, 0, SEEK_CUR));
+  EXPECT_EQ('X', fgetc(fp));
+  EXPECT_EQ(0, ftell(fp));
+
+  // Read two characters "ab" -> position 2.
+  EXPECT_EQ('a', fgetc(fp));
+  EXPECT_EQ('b', fgetc(fp));
+  EXPECT_EQ(2, ftell(fp));
+
+  // ungetc('X') -> ftell returns 1 without discarding 'X'.
+  EXPECT_EQ('X', ungetc('X', fp));
+  EXPECT_EQ(1, ftell(fp));
+  EXPECT_EQ(1, ftell(fp));  // Repeated ftell must not corrupt state.
+  EXPECT_EQ('X', fgetc(fp));
+  EXPECT_EQ(2, ftell(fp));
+
+  // ungetc('Y') + fseek(0, SEEK_CUR) -> discards 'Y' and positions at 1 ('b').
+  EXPECT_EQ('Y', ungetc('Y', fp));
+  EXPECT_EQ(1, ftell(fp));
+  EXPECT_EQ(0, fseek(fp, 0, SEEK_CUR));
+  EXPECT_EQ(1, ftell(fp));
+  EXPECT_EQ('b', fgetc(fp));
+  EXPECT_EQ(2, ftell(fp));
+
+  // ungetc('Z') + fseek(1, SEEK_CUR) -> discards 'Z' and positions at 1 + 1 = 2 ('c').
+  EXPECT_EQ('Z', ungetc('Z', fp));
+  EXPECT_EQ(0, fseek(fp, 1, SEEK_CUR));
+  EXPECT_EQ(2, ftell(fp));
+  EXPECT_EQ('c', fgetc(fp));
+  EXPECT_EQ(3, ftell(fp));
+
+  // ungetc('W') + fread reads 'W' followed by remaining bytes.
+  EXPECT_EQ('W', ungetc('W', fp));
+  char tmp[4];
+  EXPECT_EQ(3, fread(tmp, 1, 3, fp));
+  EXPECT_EQ(0, memcmp(tmp, "Wde", 3));
+  EXPECT_EQ(5, ftell(fp));
+
+  // ungetc + fseek(SEEK_SET) discards pushed-back char.
+  EXPECT_EQ('Q', ungetc('Q', fp));
+  EXPECT_EQ(0, fseek(fp, 0, SEEK_SET));
+  EXPECT_EQ(0, ftell(fp));
+  EXPECT_EQ('a', fgetc(fp));
+
+  // fseek(SEEK_CUR) with buffered unread data (for regular files) works accurately.
+  EXPECT_EQ(0, fseek(fp, 2, SEEK_CUR));
+  EXPECT_EQ(3, ftell(fp));
+  EXPECT_EQ('d', fgetc(fp));
+
+  // Read to EOF, ungetc(EOF) must fail and keep feof set.
+  while (fgetc(fp) != EOF)
+    ;
+  EXPECT_TRUE(feof(fp));
+  EXPECT_EQ(EOF, ungetc(EOF, fp));
+  EXPECT_TRUE(feof(fp));
+
+  // fseek(0, SEEK_CUR) clears EOF even when offset is 0.
+  EXPECT_EQ(0, fseek(fp, 0, SEEK_CUR));
+  EXPECT_FALSE(feof(fp));
+}
+
+TEST(ungetc_fseek_ftell) {
+  // fmemopen stream
+  {
+    static char buf[] = "abcdefg";
+    FILE *fp = fmemopen(buf, sizeof(buf) - 1, "r");
+    if (EXPECT_NOT_NULL(fp)) {
+      check_ungetc_fseek_ftell(fp);
+      // Out-of-range seek must fail.
+      EXPECT_EQ(-1, fseek(fp, -1, SEEK_SET));
+      EXPECT_EQ(-1, fseek(fp, 1, SEEK_END));
+      fclose(fp);
+    }
+  }
+
+  // Regular file stream
+  {
+    const char fn[] = "tmp_ungetc_fseek.txt";
+    FILE *fp = fopen(fn, "w");
+    if (EXPECT_NOT_NULL(fp)) {
+      EXPECT_EQ(7, fwrite("abcdefg", 1, 7, fp));
+      EXPECT_EQ(0, fclose(fp));
+    }
+    fp = fopen(fn, "r");
+    if (EXPECT_NOT_NULL(fp)) {
+      check_ungetc_fseek_ftell(fp);
+      EXPECT_EQ(0, fclose(fp));
+    }
+    EXPECT_EQ(0, remove(fn));
+  }
+}
+
 TEST(fflush_null) {
   // fflush(NULL) must flush all output streams (C11 7.21.5.2p2).
   const char fn[] = "tmp_fflush_null.txt";

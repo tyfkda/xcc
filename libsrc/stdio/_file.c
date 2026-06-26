@@ -133,16 +133,9 @@ int _fflush(FILE *fp) {
 
 int _fseek(void *cookie, off_t *poffset, int origin) {
   FILE *fp = cookie;
-  off_t offset = *poffset;
-  off_t result = lseek(fp->fd, offset, origin);
+  off_t result = lseek(fp->fd, *poffset, origin);
   if (result == -1)
     return -1;
-  if (offset != 0 || origin != SEEK_CUR) {
-    fp->flag &= ~FF_EOF;
-    fp->rp = fp->rs = 0;
-    fp->wp = 0;
-    fp->unget_char = EOF;
-  }
   *poffset = result;
   return 0;
 }

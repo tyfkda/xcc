@@ -25,8 +25,9 @@ static bool _growmem(FILE *fp) {
 static ssize_t _memread(void *cookie, char *buf, size_t size) {
   FILE *fp = cookie;
   unsigned char *p = (unsigned char*)buf;
+  // fmemopen shares a single cursor (fp->wp) for both reading and writing.
   unsigned int sz = fp->wcapa - fp->wp;
-  if (sz <= 0) {
+  if (sz == 0) {
     fp->flag |= FF_EOF;
     return 0;
   }
@@ -62,25 +63,26 @@ static int _memflush(FILE *fp) {
 
 static int _memseek(void *cookie, off_t *offset, int origin) {
   FILE *fp = cookie;
-  (*fp->flush)(fp);
+  off_t pos;
   switch (origin) {
   case SEEK_SET:
-    fp->wp = *offset;
+    pos = *offset;
     break;
   case SEEK_CUR:
-    // TODO: Check range.
-    fp->wp += *offset;
+    pos = (off_t)fp->wp + *offset;
     break;
   case SEEK_END:
-    // TODO: Check range.
-    fp->wp = fp->wcapa + *offset;
+    pos = (off_t)fp->wcapa + *offset;
     break;
+  default:
+    errno = EINVAL;
+    return -1;
   }
-  if (fp->unget_char != EOF) {
-    if (fp->wp > 0)
-      --fp->wp;
-    fp->unget_char = EOF;
+  if (pos < 0 || pos > (off_t)fp->wcapa) {
+    errno = EINVAL;
+    return -1;
   }
+  fp->wp = pos;
   *offset = 0;
   return 0;
 }
@@ -104,7 +106,7 @@ void _fmemopen2(void *buf, size_t size, const char *mode, FILE *fp) {
   fp->iof = &kMemVTable;
   fp->flush = _memflush;
   fp->fd = -1;
-  fp->rp = fp->rs = 0;
+  fp->rp = fp->rs = fp->rcapa = 0;
   fp->wp = 0;
   fp->wbuf = buf;
   fp->wcapa = size;

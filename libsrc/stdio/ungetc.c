@@ -3,9 +3,10 @@
 #include "./_file.h"
 
 int ungetc(int c, FILE *fp) {
-  if (!(fp->flag & FF_READ))
+  if (c == EOF || !(fp->flag & FF_READ))
     return EOF;
-  fp->unget_char = c;
+  unsigned char uc = c;
+  fp->unget_char = uc;
   fp->flag &= ~FF_EOF;
-  return c;
+  return uc;
 }
