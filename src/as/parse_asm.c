@@ -189,7 +189,7 @@ bool immediate(const char **pp, int64_t *value) {
     }
   }
   const char *q = p;
-  unsigned long val = strtoul(p, (char**)&p, base);
+  unsigned long long val = strtoull(p, (char**)&p, base);
   if (p == q)
     return false;
 
@@ -957,7 +957,7 @@ static bool dir_bytes(ParseInfo *parser, enum DirectiveType dir) {
     return parse_error(parser, "integer expression expected");
   if (expr->kind == EX_FIXNUM) {
     // TODO: Target endian.
-    long value = expr->fixnum;
+    int64_t value = expr->fixnum;
     int size = 1 << (dir - DT_BYTE);
     unsigned char *buf = malloc_or_die(size);
     for (int i = 0; i < size; ++i)

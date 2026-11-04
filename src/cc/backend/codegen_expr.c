@@ -197,7 +197,7 @@ static VReg *gen_cast(Expr *expr) {
     if (dst_size < (1U << vreg->vsize) && dst_size < sizeof(Fixnum)) {
       // Assume that integer is represented in Two's complement
       size_t bit = dst_size * TARGET_CHAR_BIT;
-      UFixnum mask = (-1UL) << bit;
+      UFixnum mask = ~(UFixnum)0 << bit;
       if (!is_unsigned(dst_type) && (value & ((Fixnum)1 << (bit - 1))))  // signed && negative
         value |= mask;
       else
