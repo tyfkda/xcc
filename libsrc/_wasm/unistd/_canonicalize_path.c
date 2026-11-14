@@ -1,4 +1,3 @@
-#include "limits.h"
 #include "stdbool.h"
 #include "string.h"
 #include "sys/types.h"  // ssize_t

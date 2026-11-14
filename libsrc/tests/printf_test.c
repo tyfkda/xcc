@@ -2,7 +2,6 @@
 
 #include <inttypes.h>  // PRIdMAX, PRIuMAX, PRId64, PRIu64, PRIx64
 #include <stdarg.h>
-#include <stdbool.h>
 #include <stdint.h>  // intptr_t
 #include <stdlib.h>
 #include <string.h>

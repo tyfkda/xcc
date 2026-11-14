@@ -8,7 +8,6 @@
 #include <stdlib.h>  // exit, free, strtoul
 #include <string.h>  // strdup
 #include <strings.h>  // strcasecmp
-#include <sys/stat.h>
 #include <unistd.h>  // getcwd
 
 #include "fe_misc.h"

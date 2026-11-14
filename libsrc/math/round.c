@@ -1,6 +1,4 @@
 #include "math.h"
-#include "stdint.h"  // int64_t
-#include "_ieee.h"
 
 #ifndef __NO_FLONUM
 double round(double x) {

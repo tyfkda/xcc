@@ -1,5 +1,4 @@
 #include "stdio.h"
-#include "string.h"
 
 // Result: Success => positive value, Failure => EOF
 int puts(const char *s) {

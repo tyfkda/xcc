@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>  // int64_t
 
 #include "emit_code.h"

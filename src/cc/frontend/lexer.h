@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stdio.h>  // FILE
 
 #include "ast.h"  // Token, TokenKind

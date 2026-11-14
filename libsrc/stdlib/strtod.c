@@ -2,8 +2,6 @@
 #include "ctype.h"  // isspace, tolower
 #include "stdbool.h"
 #include "string.h"
-#include "stdint.h"
-#include "../math/_ieee.h"
 
 extern bool _parse_sign(const char **pp);
 

@@ -1,7 +1,6 @@
 #include "../config.h"
 
 #include <assert.h>
-#include <string.h>
 
 #include "preprocessor.h"
 #include "util.h"

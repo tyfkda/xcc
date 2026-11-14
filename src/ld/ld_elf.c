@@ -3,7 +3,6 @@
 #if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 #include "ld.h"
 
-#include <ar.h>
 #include <assert.h>
 #include <fcntl.h>
 #include <inttypes.h>  // PRIx32, PRIx64, PRIu64

@@ -1,7 +1,6 @@
 #include "../config.h"
 #include "bin_util.h"
 
-#include <assert.h>
 #include <string.h>  // memcpy
 
 #if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE

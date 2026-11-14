@@ -1,5 +1,4 @@
 #include "unistd.h"
-#include "errno.h"
 #include "limits.h"
 #include "stdlib.h"  // malloc
 #include "string.h"  // strlen

@@ -1,6 +1,7 @@
 #include "../config.h"
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>  // qsort
 #include <string.h>

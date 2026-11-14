@@ -4,7 +4,6 @@
 #include <stddef.h>  // size_t
 #include <stdint.h>
 #include <stdio.h>
-#include <sys/types.h>  // ssize_t
 
 typedef struct DataStorage DataStorage;
 typedef struct Expr Expr;

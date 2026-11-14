@@ -2,7 +2,6 @@
 #include "ast.h"
 
 #include <assert.h>
-#include <stdlib.h>  // malloc
 #include <string.h>
 
 #include "type.h"

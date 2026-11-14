@@ -1,7 +1,6 @@
 #include "../config.h"
 #include "wasm_obj.h"
 
-#include <assert.h>
 #include <string.h>
 
 #include "table.h"

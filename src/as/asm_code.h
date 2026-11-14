@@ -2,8 +2,6 @@
 
 #pragma once
 
-#include <stdbool.h>
-
 typedef struct Inst Inst;
 typedef struct ParseInfo ParseInfo;
 

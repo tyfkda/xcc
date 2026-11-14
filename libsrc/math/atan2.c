@@ -1,5 +1,4 @@
 #include "math.h"
-#include "stdbool.h"
 
 #ifndef __NO_FLONUM
 double atan2(double y, double x) {

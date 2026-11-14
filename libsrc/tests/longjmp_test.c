@@ -7,9 +7,6 @@
 //   $ ./longjmp_test || echo fail
 
 #include <setjmp.h>
-#include <stdarg.h>
-#include <stdbool.h>
-#include <stdio.h>
 
 #include "../../tests/xtest.h"
 

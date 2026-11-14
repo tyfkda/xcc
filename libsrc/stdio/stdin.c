@@ -2,7 +2,6 @@
 #include "unistd.h"
 
 #include "_file.h"
-#include "_fileman.h"
 
 #define FFLUSH  _fflush
 

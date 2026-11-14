@@ -1,7 +1,6 @@
 #include "../../../config.h"
 #include "parse_asm.h"
 
-#include <assert.h>
 #include <ctype.h>
 #include <string.h>
 #include <strings.h>

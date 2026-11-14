@@ -1,7 +1,5 @@
 #include "stdlib.h"  // exit
 
-#include "../wasi.h"
-
 extern void _start0(void);
 
 void _start(void) {

@@ -2,7 +2,6 @@
 
 #if !defined(__wasm)
 #include "fcntl.h"
-#include "unistd.h"
 #include "../unistd/_syscall.h"
 
 #if defined(__NR_rename)

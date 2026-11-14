@@ -1,8 +1,5 @@
 // Compiled on XCC
 
-#include "stdio.h"
-#include "stdlib.h"  // exit
-
 #define XTEST_NO_EXPECT_NEAR
 #include "./xtest.h"
 
