@@ -16,11 +16,6 @@
 
 #include "util.h"
 
-  // Hack: AT_REMOVEDIR defined in riscv-gnu-toolchain differs on MacOS and Linux?
-#if defined(__APPLE__) && !defined(__AT_REMOVEDIR)
-#define __AT_REMOVEDIR  0x080
-#endif
-
 static pid_t fork1(void) {
   pid_t pid = fork();
   if (pid < 0)
@@ -658,8 +653,8 @@ static void append_predefined_macros(Vector *cpp_cmd) {
   vec_push(cpp_cmd, "-D__linux__");
   vec_push(cpp_cmd, "-D__unix__");
 #endif
-#if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE && defined(__MACH__)
-  vec_push(cpp_cmd, "-D__MACH__");
+#if defined(__MACH__)
+  vec_push(cpp_cmd, "-D__MACH__");  // Define `__MACH__` even if compiled for cross-compiler.
 #endif
 
   vec_push(cpp_cmd, "-D__STDC__");
@@ -692,10 +687,6 @@ static void append_predefined_macros(Vector *cpp_cmd) {
 #endif
 #if defined(__NO_WCHAR)
   vec_push(cpp_cmd, "-D__NO_WCHAR");
-#endif
-
-#if defined(__AT_REMOVEDIR)
-  vec_push(cpp_cmd, "-D__AT_REMOVEDIR=" STR(__AT_REMOVEDIR));
 #endif
 }
 

@@ -7,7 +7,6 @@
 #define O_CREAT   (0100)
 #define O_EXCL    (0200)
 #define O_TRUNC   (01000)
-#define O_APPEND  (02000)
 
 #define S_IRUSR         (0400)
 #define S_IWUSR         (0200)
@@ -25,6 +24,12 @@
 #define AT_FDCWD  -100
 #endif
 
+#ifdef __MACH__  // Running on Apple platform.
+#define O_APPEND  (8)
+#else
+#define O_APPEND  (02000)
+#endif
+
 #define AT_SYMLINK_NOFOLLOW  0x100
 #define AT_SYMLINK_FOLLOW    0x400
 
@@ -32,9 +37,7 @@
 #define AT_EACCESS           0x200
 
 /* Flag for unlinkat(2). */
-#if defined(__AT_REMOVEDIR)
-#define AT_REMOVEDIR         __AT_REMOVEDIR
-#elif defined(__APPLE__)
+#ifdef __MACH__  // Running on Apple platform.
 #define AT_REMOVEDIR         0x080
 #else
 #define AT_REMOVEDIR         0x200
