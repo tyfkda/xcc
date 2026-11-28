@@ -69,6 +69,8 @@ int open(const char *fn, int flag, ...) {
       od.oflags |= OFLAGS_TRUNC;
     if (flag & O_EXCL)
       od.oflags |= OFLAGS_EXCL;
+    if (flag & O_APPEND)
+      od.fdflags |= FDFLAGS_APPEND;
   }
 
   if (_search_preopen(fn, &od, search_open))
