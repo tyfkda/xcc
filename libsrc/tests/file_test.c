@@ -65,6 +65,34 @@ TEST(basic_access) {
   EXPECT_EQ(0, remove(fn));
 }
 
+TEST(append) {
+  const char fn[] = "tmp_append_test.txt";
+  char buf[16];
+
+  FILE *fp = fopen(fn, "w");
+  if (EXPECT_NOT_NULL(fp)) {
+    fputs("abc", fp);
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  // "a" must write at the end of the file, not overwrite from the beginning.
+  fp = fopen(fn, "a");
+  if (EXPECT_NOT_NULL(fp)) {
+    fputs("def", fp);
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  fp = fopen(fn, "r");
+  if (EXPECT_NOT_NULL(fp)) {
+    size_t n = fread(buf, 1, sizeof(buf), fp);
+    EXPECT_EQ(6, n);
+    EXPECT_EQ(0, memcmp(buf, "abcdef", 6));
+    EXPECT_EQ(0, fclose(fp));
+  }
+
+  EXPECT_EQ(0, remove(fn));
+}
+
 TEST(stat) {
   // Test regular file.
   const char fn[] = "tmp_stat.txt";
