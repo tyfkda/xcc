@@ -949,7 +949,8 @@ static bool dir_bytes(ParseInfo *parser, enum DirectiveType dir) {
   SectionInfo *section = parser->current_section;
   Vector *irs = section->irs;
 
-  assert(expr->kind != EX_FLONUM);
+  if (expr->kind == EX_FLONUM)
+    return parse_error(parser, "integer expression expected");
   if (expr->kind == EX_FIXNUM) {
     // TODO: Target endian.
     long value = expr->fixnum;
@@ -975,9 +976,7 @@ static bool dir_float(ParseInfo *parser, enum DirectiveType dir) {
   case EX_FIXNUM:  value = expr->fixnum; break;
   case EX_FLONUM:  value = expr->flonum; break;
   default:
-    assert(false);
-    value = -1;
-    break;
+    return parse_error(parser, "numeric constant expected");
   }
   int size;
   switch (dir) {
@@ -1254,7 +1253,6 @@ Value calc_expr(Table *label_table, const Expr *expr) {
       return value;
     }
 
-  default: assert(false); break;
+  default: error("Illegal expression"); break;
   }
-  return (Value){.label = NULL, .offset = 0};
 }

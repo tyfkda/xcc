@@ -16,7 +16,8 @@
 extern bool isa_zbb;
 
 static void sec_add_data(SectionInfo *section, const void *data, size_t bytes) {
-  assert(!(section->flag & SF_BSS));
+  if (section->flag & SF_BSS)
+    error("cannot emit data/code in BSS section");
   data_append(section->ds, data, bytes);
 }
 
@@ -371,14 +372,16 @@ bool resolve_relative_address(Vector *sections, Table *label_table, Vector *unre
       case IR_EXPR_QUAD:
         {
           Value value = calc_expr(label_table, ir->expr.expr);
-          assert(value.label != NULL);
-          UnresolvedInfo *unres = calloc_or_die(sizeof(*unres));
-          unres->kind = UNRES_ABS64;  // TODO:
-          unres->label = value.label;
-          unres->src_section = section;
-          unres->offset = address - start_address;
-          unres->add = value.offset;
-          vec_push(unresolved, unres);
+          ir->expr.addend = value.offset;
+          if (value.label != NULL) {
+            UnresolvedInfo *unres = calloc_or_die(sizeof(*unres));
+            unres->kind = UNRES_ABS64;  // TODO:
+            unres->label = value.label;
+            unres->src_section = section;
+            unres->offset = address - start_address;
+            unres->add = value.offset;
+            vec_push(unresolved, unres);
+          }
         }
         break;
       case IR_LABEL:

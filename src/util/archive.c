@@ -118,8 +118,10 @@ Archive *load_archive(const char *filename) {
       symbol->content = &contents[index];
     }
 
-    size_t pos = ftell(fp);
-    assert(pos < contents[0].file_offset);
+    long ftell_pos = ftell(fp);
+    if (ftell_pos < 0 || (uint64_t)ftell_pos >= contents[0].file_offset)
+      error("Malformed archive strtab offset");
+    size_t pos = (size_t)ftell_pos;
     size_t strtablen = contents[0].file_offset - pos;
     char *strtab = malloc_or_die(strtablen);  // Buffer pointer is not kept.
     read_or_die(fp, strtab, -1, strtablen, "Strtab");

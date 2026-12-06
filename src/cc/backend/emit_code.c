@@ -375,13 +375,16 @@ static void ei_asm(IR *ir) {
     emit_asm_raw(str);
     if (i + 1 < n) {
       uintptr_t index = (uintptr_t)templates->data[i + 1];
-      assert(index < (uintptr_t)(registers->len + dst_exists));
+      if (index >= (uintptr_t)(registers->len + dst_exists))
+        error("invalid asm operand index");
       VReg *value = dst_exists && index == 0 ? ir->dst : registers->data[index - dst_exists];
-      assert(!(value->flag & VRF_FLONUM));  // TODO:
+      if (value->flag & VRF_FLONUM)
+        error("floating-point operand in asm is not supported");
       if (value->flag & VRF_CONST) {
         emit_asm_raw(im(value->fixnum));
       } else {
-        assert(value->phys >= 0);
+        if (value->phys < 0 || value->phys >= kArchRegAllocSettings.regset[GPREG].phys_max)
+          error("invalid physical register in asm");
         int pow = value->vsize;
         assert(0 <= pow && pow < 4);
         const char **regs = kRegSizeTable[pow];

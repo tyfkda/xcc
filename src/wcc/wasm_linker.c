@@ -470,7 +470,8 @@ static void renumber_indirect_functions_wasmobj(WasmLinker *linker, WasmObj *was
     uint32_t count = segment->count;
     for (uint32_t j = 0; j < count; ++j) {
       uint32_t index = segment->content[j];
-      assert(index < (uint32_t)func_symtab->len);
+      if (index >= (uint32_t)func_symtab->len)
+        error("illegal indirect function index: %u", index);
       SymbolInfo *sym = func_symtab->data[index];
       if (sym == NULL) {
         error("indirect function not found: %d", index);
@@ -563,8 +564,7 @@ static void apply_relocation_wasmobj(WasmLinker *linker, WasmObj *wasmobj) {
       switch (p->type) {
       case R_WASM_TYPE_INDEX_LEB:
         {
-          assert(wasmobj->types != NULL);
-          if (p->index >= (uint32_t)wasmobj->types->len)
+          if (wasmobj->types == NULL || p->index >= (uint32_t)wasmobj->types->len)
             error("illegal type index: %d", p->index);
           uint32_t index = VOIDP2INT(wasmobj->types->data[p->index]);
           put_varuint32(q, index, p);
@@ -681,7 +681,8 @@ static uint32_t out_function_section_wasmobj(WasmObj *wasmobj, DataStorage *func
     SymbolInfo *sym = symtab->data[j];
     if (sym->kind != SIK_SYMTAB_FUNCTION || (sym->flags & WASM_SYM_UNDEFINED))
       continue;
-    assert(sym->local_index >= import_function_count);
+    if (sym->local_index < import_function_count)
+      error("illegal defined function index: %.*s", NAMES(sym->name));
     uint32_t index = sym->local_index - import_function_count;
     if (index < function_count)
       continue;
@@ -1171,7 +1172,8 @@ static inline void verbose_link_result(WasmLinker *linker) {
     if (sym->kind != SIK_SYMTAB_FUNCTION)
       continue;
     const Name *modname = sym->module_name;
-    assert(modname != NULL);
+    if (modname == NULL)
+      modname = alloc_name(linker->options.import_module_name, NULL, false);
     const Name *name = sym->name;
     printf("%2d: %.*s.%.*s (import)\n", imports_count, NAMES(modname), NAMES(name));
     ++imports_count;

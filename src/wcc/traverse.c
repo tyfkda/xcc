@@ -618,8 +618,9 @@ static inline Stmt *is_ancestor(Stmt *ancestor, Stmt *stmt) {
 
 static inline bool is_just_after(Stmt *label, Stmt *block) {
   Stmt *parent = label->parent;
-  assert(parent == block->parent);
-  assert(parent->kind == ST_BLOCK || parent->kind == ST_BLOCK_FOR_LABEL);
+  if (parent == NULL || parent != block->parent ||
+      (parent->kind != ST_BLOCK && parent->kind != ST_BLOCK_FOR_LABEL))
+    return false;
   assert(offsetof(Stmt, block_for_label.stmts) == offsetof(Stmt, block.stmts));
   Vector *stmts = parent->block.stmts;  // Assume block_for_label.stmts is same place.
 
@@ -1057,7 +1058,8 @@ static inline void assign_symbol_index(void) {
       const VarInfo *varinfo = gvinfo->varinfo;
       const VarInfo *target = varinfo->global.alias;
       GVarInfo *target2 = table_get(&gvar_info_table, target->ident->ident);
-      assert(target2 != NULL);
+      if (target2 == NULL)
+        error("alias target not defined: %.*s", NAMES(target->ident->ident));
       gvinfo->item_index = target2->item_index;
       gvinfo->symbol_index = symbol_index++;
       VERBOSE("%2d: %.*s (%d)\n", gvinfo->item_index, NAMES(varinfo->ident->ident),

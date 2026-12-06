@@ -260,7 +260,10 @@ static unsigned char *asm_ldrstr(Inst *inst, Code *code) {
     int64_t offset = offset_expr->expr != NULL && offset_expr->expr->kind == EX_FIXNUM
                          ? offset_expr->expr->fixnum
                          : 0;
-    assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+    if (opr2->indirect.prepost != 0 && (offset >= 256 || offset < -256))
+      return NULL;
+    if (opr2->indirect.prepost == 0 && (offset < -256 || offset > 16380))
+      return NULL;
     uint32_t base = opr2->indirect.reg.no;
     uint32_t prepost = kPrePost[opr2->indirect.prepost];
     switch (inst->op) {
@@ -372,10 +375,13 @@ static unsigned char *asm_ldpstp(Inst *inst, Code *code) {
   assert(opr1->reg.size == opr2->reg.size);
   uint32_t sz = opr1->reg.size == REG64 ? 1 : 0;
   Operand *opr3 = &inst->opr[2];
-  assert(opr3->indirect.reg.size == REG64);
-  assert(opr3->indirect.offset.expr == NULL || opr3->indirect.offset.expr->kind == EX_FIXNUM);
+  if (opr3->indirect.reg.size != REG64 ||
+      (opr3->indirect.offset.expr != NULL && opr3->indirect.offset.expr->kind != EX_FIXNUM))
+    return NULL;
   int64_t offset = opr3->indirect.offset.expr != NULL ? opr3->indirect.offset.expr->fixnum : 0;
-  assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+  int64_t scale = 4 << sz;
+  if ((offset & (scale - 1)) != 0 || offset >= (64 * scale) || offset < -(64 * scale))
+    return NULL;
   uint32_t base = opr3->indirect.reg.no;
   uint32_t prepost = kPrePost[opr3->indirect.prepost];
   switch (inst->op) {
@@ -491,7 +497,10 @@ static unsigned char *asm_f_ldrstr(Inst *inst, Code *code) {
     int64_t offset = offset_expr->expr != NULL && offset_expr->expr->kind == EX_FIXNUM
                          ? offset_expr->expr->fixnum
                          : 0;
-    assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+    if (opr2->indirect.prepost != 0 && (offset >= 256 || offset < -256))
+      return NULL;
+    if (opr2->indirect.prepost == 0 && (offset < -256 || offset > (4095LL << (2 + sz))))
+      return NULL;
     uint32_t base = opr2->indirect.reg.no;
     uint32_t prepost = kPrePost[opr2->indirect.prepost];
 
@@ -544,10 +553,13 @@ static unsigned char *asm_f_ldpstp(Inst *inst, Code *code) {
   Operand *opr2 = &inst->opr[1];
   uint32_t sz = opr1->reg.size == REG64 ? 1 : 0;
   Operand *opr3 = &inst->opr[2];
-  assert(opr3->indirect.reg.size == REG64);
-  assert(opr3->indirect.offset.expr == NULL || opr3->indirect.offset.expr->kind == EX_FIXNUM);
+  if (opr3->indirect.reg.size != REG64 ||
+      (opr3->indirect.offset.expr != NULL && opr3->indirect.offset.expr->kind != EX_FIXNUM))
+    return NULL;
   int64_t offset = opr3->indirect.offset.expr != NULL ? opr3->indirect.offset.expr->fixnum : 0;
-  assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+  int64_t scale = 4 << sz;
+  if ((offset & (scale - 1)) != 0 || offset >= (64 * scale) || offset < -(64 * scale))
+    return NULL;
   uint32_t base = opr3->indirect.reg.no;
   uint32_t prepost = kPrePost[opr3->indirect.prepost];
   switch (inst->op) {

@@ -496,6 +496,7 @@ static ssize_t parse_array_size(Expr **pvla) {
       VarInfo *varinfo = scope_find(expr->var.scope, expr->var.name, NULL);
       assert(varinfo != NULL);
       if (expr->type->qualifier & TQ_CONST) {
+        bool resolved = false;
         switch (expr->type->kind) {
         case TY_FLONUM:
           parse_error(PE_WARNING, expr->token, kConstIntExpected);
@@ -504,28 +505,28 @@ static ssize_t parse_array_size(Expr **pvla) {
           {
             Initializer *init = is_global_scope(expr->var.scope) ? varinfo->global.init
                                                                  : varinfo->local.init;
-            assert(init != NULL);
-            assert(init->kind == IK_SINGLE);
-            switch (init->single->kind) {
-            case EX_FIXNUM:
-              length = init->single->fixnum;
-              break;
+            if (init != NULL && init->kind == IK_SINGLE) {
+              if (init->single->kind == EX_FIXNUM) {
+                length = init->single->fixnum;
+                resolved = true;
+              }
 #ifndef __NO_FLONUM
-            case EX_FLONUM:
-              length = init->single->flonum;
-              break;
+              else if (init->single->kind == EX_FLONUM) {
+                length = init->single->flonum;
+                resolved = true;
+              }
 #endif
-            // TODO: Compound literal?
-            default:  assert(false); break;
             }
           }
           break;
         default:
           parse_error(PE_NOFATAL, expr->token, kConstIntExpected);
           length = 1;
+          resolved = true;
           break;
         }
-        break;
+        if (resolved)
+          break;
       }
     }
     // Fallthrough

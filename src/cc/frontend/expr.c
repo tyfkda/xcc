@@ -106,7 +106,8 @@ Expr *make_cast(Type *type, const Token *token, Expr *sub, bool is_explicit) {
             fixnum = wrap_value(sub->flonum, type_size(type), type->fixnum.is_unsigned);
           return new_expr_fixlit(type, sub->token, fixnum);
         }
-        assert(type->kind == TY_FLONUM);
+        if (type->kind != TY_FLONUM)
+          return sub;
         sub->type = type;
         return sub;
       case EX_FIXNUM:

@@ -489,9 +489,11 @@ void gen_expr_stmt(Expr *expr) {
 }
 
 static void gen_asm(Stmt *stmt) {
-  assert(stmt->asm_.templates->len == 1);
-  assert(stmt->asm_.outputs == NULL);
-  assert(stmt->asm_.inputs == NULL);
+  if (stmt->asm_.templates == NULL || stmt->asm_.templates->len != 1 ||
+      stmt->asm_.outputs != NULL || stmt->asm_.inputs != NULL) {
+    parse_error(PE_NOFATAL, stmt->token, "unsupported inline asm");
+    return;
+  }
 
   // Assume non-digit character is at the end.
   const char *buf = stmt->asm_.templates->data[0];

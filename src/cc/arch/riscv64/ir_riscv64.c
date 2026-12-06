@@ -1139,9 +1139,11 @@ void tweak_irs(FuncBackend *fnbe) {
         break;
       case IR_LSHIFT:
       case IR_RSHIFT:
-        assert(!(ir->opr1->flag & VRF_CONST) || !(ir->opr2->flag & VRF_CONST));
         if (ir->opr1->flag & VRF_CONST)
           insert_tmp_mov(&ir->opr1, irs, j++);
+        if ((ir->opr2->flag & VRF_CONST) &&
+            (ir->opr2->fixnum < 0 || (uint64_t)ir->opr2->fixnum >= ((uint64_t)1 << ir->dst->vsize) * 8))
+          insert_tmp_mov(&ir->opr2, irs, j++);
         break;
       case IR_COND:
         {

@@ -51,7 +51,10 @@ static void gen_builtin_setjmp(Expr *expr, enum BuiltinFunctionPhase phase) {
 static void gen_builtin_longjmp(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 2);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_longjmp' requires 2 arguments");
+    return;
+  }
 
   if (phase == BFP_TRAVERSE) {
     register_longjmp_tag();
@@ -114,7 +117,8 @@ static void gen_builtin_try_catch_longjmp(Expr *expr, enum BuiltinFunctionPhase 
 
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 3);
+  if (args->len != 3)
+    error("__builtin_try_catch_longjmp requires 3 arguments");
 
   ADD_CODE(OP_BLOCK, WT_VOID); {
     ADD_CODE(OP_LOOP, WT_VOID); {
@@ -365,7 +369,10 @@ static void gen_alloca(Expr *expr, enum BuiltinFunctionPhase phase) {
 
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 1);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, expr->token, "`alloca' requires 1 argument");
+    return;
+  }
   assert(curfunc != NULL);
   Expr *size = args->data[0];
   const Token *token = size->token;
@@ -404,7 +411,10 @@ static void gen_alloca(Expr *expr, enum BuiltinFunctionPhase phase) {
 static void gen_builtin_clz(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 1);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_clz' requires 1 argument");
+    return;
+  }
   Expr *value = args->data[0];
 
   switch (phase) {
@@ -424,7 +434,10 @@ static void gen_builtin_clz(Expr *expr, enum BuiltinFunctionPhase phase) {
 static void gen_builtin_ctz(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 1);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_ctz' requires 1 argument");
+    return;
+  }
   Expr *value = args->data[0];
 
   switch (phase) {
@@ -444,7 +457,10 @@ static void gen_builtin_ctz(Expr *expr, enum BuiltinFunctionPhase phase) {
 static void gen_builtin_popcount(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 1);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_popcount' requires 1 argument");
+    return;
+  }
   Expr *value = args->data[0];
 
   switch (phase) {
@@ -464,7 +480,10 @@ static void gen_builtin_popcount(Expr *expr, enum BuiltinFunctionPhase phase) {
 static void gen_builtin_wasm_memory_size(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 1);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_wasm_memory_size' requires 1 argument");
+    return;
+  }
   Expr *index = args->data[0];
 
   switch (phase) {
@@ -482,7 +501,10 @@ static void gen_builtin_wasm_memory_size(Expr *expr, enum BuiltinFunctionPhase p
 static void gen_builtin_wasm_memory_grow(Expr *expr, enum BuiltinFunctionPhase phase) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 2);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_wasm_memory_grow' requires 2 arguments");
+    return;
+  }
   Expr *index = args->data[0], *npages = args->data[1];
 
   switch (phase) {

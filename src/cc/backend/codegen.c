@@ -331,10 +331,14 @@ static inline void gen_asm(Stmt *stmt) {
   VReg *output = NULL;
   Vector *registers = new_vector();
   if (stmt->asm_.outputs != NULL) {
-    assert(stmt->asm_.outputs->len == 1);  // TODO: Handle multiple outputs.
-    const AsmArg *arg = stmt->asm_.outputs->data[0];
-    assert(arg->expr->kind == EX_VAR);
-    output = gen_expr(arg->expr);
+    if (stmt->asm_.outputs->len > 1)
+      error("multiple asm outputs are not supported");
+    if (stmt->asm_.outputs->len == 1) {
+      const AsmArg *arg = stmt->asm_.outputs->data[0];
+      if (arg->expr->kind != EX_VAR)
+        error("asm output must be a variable");
+      output = gen_expr(arg->expr);
+    }
   }
   if (stmt->asm_.inputs != NULL) {
     for (int i = 0; i < stmt->asm_.inputs->len; ++i) {

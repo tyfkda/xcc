@@ -205,10 +205,10 @@ static unsigned char *asm_mov_ri(Inst *inst, Code *code) {
 static unsigned char *asm_mov_iir(Inst *inst, Code *code) {
   if (inst->opr[0].indirect_with_index.offset->kind == EX_FIXNUM) {
     long offset = inst->opr[0].indirect_with_index.offset->fixnum;
-    assert(is_im32(offset));
+    if (!is_im32(offset) || inst->opr[0].indirect_with_index.base_reg.no == RIP)
+      return NULL;
     short offset_bit = offset == 0 ? 0x04 : is_im8(offset) ? 0x44 : 0x84;
     enum RegSize size = inst->opr[1].reg.size;
-    assert(inst->opr[0].indirect_with_index.base_reg.no != RIP);
     int bno = opr_regno(&inst->opr[0].indirect_with_index.base_reg);
     int ino = opr_regno(&inst->opr[0].indirect_with_index.index_reg);
     int dno = opr_regno(&inst->opr[1].reg);
@@ -336,9 +336,11 @@ static unsigned char *asm_movbwlq_imi(Inst *inst, Code *code) {
 }
 
 static unsigned char *asm_movbwlq_imd(Inst *inst, Code *code) {
-  assert(inst->opr[1].direct.expr->kind == EX_FIXNUM);
+  if (inst->opr[1].direct.expr->kind != EX_FIXNUM)
+    return NULL;
   int64_t dst = inst->opr[1].direct.expr->fixnum;
-  assert(is_im32(dst));
+  if (!is_im32(dst))
+    return NULL;
 
   short buf[] = {
     inst->op == MOVW_IMD ? 0x66 : -1,
@@ -818,12 +820,14 @@ static unsigned char *asm_add_ir(Inst *inst, Code *code) {
 }
 
 static unsigned char *asm_add_iir(Inst *inst, Code *code) {
-  assert(inst->opr[0].indirect_with_index.offset->kind == EX_FIXNUM &&
-         inst->opr[0].indirect_with_index.offset->fixnum == 0);  // TODO
+  if (inst->opr[0].indirect_with_index.offset->kind != EX_FIXNUM ||
+      inst->opr[0].indirect_with_index.offset->fixnum != 0)
+    return NULL;
   unsigned char scale = 0;
   Expr *scale_expr = inst->opr[0].indirect_with_index.scale;
   if (scale_expr != NULL) {
-    assert(scale_expr->kind == EX_FIXNUM);
+    if (scale_expr->kind != EX_FIXNUM)
+      return NULL;
     int s = scale_expr->fixnum;
     if (s <= 0 || s > 8 || !IS_POWER_OF_2(s))
       return NULL;
@@ -939,12 +943,14 @@ static unsigned char *asm_sub_ir(Inst *inst, Code *code) {
 }
 
 static unsigned char *asm_sub_iir(Inst *inst, Code *code) {
-  assert(inst->opr[0].indirect_with_index.offset->kind == EX_FIXNUM &&
-         inst->opr[0].indirect_with_index.offset->fixnum == 0);  // TODO
+  if (inst->opr[0].indirect_with_index.offset->kind != EX_FIXNUM ||
+      inst->opr[0].indirect_with_index.offset->fixnum != 0)
+    return NULL;
   unsigned char scale = 0;
   Expr *scale_expr = inst->opr[0].indirect_with_index.scale;
   if (scale_expr != NULL) {
-    assert(scale_expr->kind == EX_FIXNUM);
+    if (scale_expr->kind != EX_FIXNUM)
+      return NULL;
     int s = scale_expr->fixnum;
     if (s <= 0 || s > 8 || !IS_POWER_OF_2(s))
       return NULL;

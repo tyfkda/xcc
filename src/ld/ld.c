@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "archive.h"
 #include "elfobj.h"
@@ -156,7 +157,7 @@ static uint64_t ld_symbol_address(LinkEditor *ld, const Name *name) {
       return elfobj->section_infos[shndx].progbits.address + sym->st_value;
     }
 
-    assert(!"Unhandled shndx");
+    error("illegal symbol section index: %u", shndx);
   } else {
     LinkElem *elem = table_get(ld->generated_symbol_table, name);
     if (elem != NULL) {
@@ -198,8 +199,10 @@ static uint64_t calc_rela_sym_address(LinkEditor *ld, ElfObj *elfobj, const Elf6
   switch (ELF64_ST_BIND(sym->st_info)) {
   case STB_LOCAL:
     if (ELF64_ST_TYPE(sym->st_info) == STT_SECTION) {
-      assert(ELF64_R_SYM(rela->r_info) < elfobj->ehdr.e_shnum);
-      const ElfSectionInfo *s = &elfobj->section_infos[ELF64_R_SYM(rela->r_info)];
+      Elf64_Section shndx = sym->st_shndx;
+      if (shndx >= elfobj->ehdr.e_shnum)
+        error("illegal section index in relocation");
+      const ElfSectionInfo *s = &elfobj->section_infos[shndx];
       address = s->progbits.address;
     } else {
       Elf64_Section shndx = sym->st_shndx;
@@ -219,10 +222,11 @@ static uint64_t calc_rela_sym_address(LinkEditor *ld, ElfObj *elfobj, const Elf6
     {
       const char *label = &strinfo->strtab.buf[sym->st_name];
       address = ld_symbol_address(ld, alloc_name(label, NULL, false));
-      assert(address != (uint64_t)-1);
+      if (address == (uint64_t)-1)
+        error("unresolved symbol in relocation: %s", label);
     }
     break;
-  default: assert(false); break;
+  default: error("unhandled symbol binding in relocation"); break;
   }
 
   return address + rela->r_addend;
@@ -289,8 +293,7 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
 
   case R_AARCH64_ADR_GOT_PAGE:
   case R_AARCH64_LD64_GOT_LO12_NC:
-    assert(!"TODO: Implement");
-    break;
+    return false;
   }
   return true;
 }
@@ -311,7 +314,8 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
   case R_RISCV_RELAX:
     {
       // TODO: Check
-      assert(j > 0);
+      if (j <= 0)
+        return false;
       const Elf64_Rela *rela0 = &work->relas[j - 1];
       switch (ELF64_R_TYPE(rela0->r_info)) {
       case R_RISCV_CALL:
@@ -322,7 +326,7 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
       case R_RISCV_HI20:
       case R_RISCV_LO12_I:
         break;
-      default: assert(false); break;
+      default: return false;
       }
     }
     break;
@@ -343,15 +347,17 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
     {
       // Get corresponding HI20 rela, and calculate the offset.
       // Assume [..., [j-2]=PCREL_HI20, [j-1]=RELAX, [j]=PCREL_LO12_I, ...]
-      assert(j >= 2);
+      if (j < 2)
+        return false;
       const Elf64_Rela *hirela = &work->relas[j - 2];
       Elf64_Word hitype = ELF64_R_TYPE(hirela->r_info);
-      UNUSED(hitype);
-      assert((rtype == R_RISCV_PCREL_LO12_I &&
-              hitype == R_RISCV_PCREL_HI20) ||
-             (rtype == R_RISCV_LO12_I &&
-              hitype == R_RISCV_HI20));
-      const Elf64_Sym *hisym = &work->symhdrinfo->symtab.syms[ELF64_R_SYM(hirela->r_info)];
+      if (!((rtype == R_RISCV_PCREL_LO12_I && hitype == R_RISCV_PCREL_HI20) ||
+            (rtype == R_RISCV_LO12_I && hitype == R_RISCV_HI20)))
+        return false;
+      Elf64_Xword hisymidx = ELF64_R_SYM(hirela->r_info);
+      if (hisymidx >= work->symhdrinfo->symtab.count)
+        return false;
+      const Elf64_Sym *hisym = &work->symhdrinfo->symtab.syms[hisymidx];
       uint64_t hiaddress = calc_rela_sym_address(work->ld, work->elfobj, hirela, hisym,
                                                  work->strinfo);
       uint64_t hipc = work->elfobj->section_infos[work->shdr->sh_info].progbits.address +
@@ -425,9 +431,10 @@ static int resolve_rela_elfobj(LinkEditor *ld, ElfObj *elfobj) {
     const ElfSectionInfo *symhdrinfo = &elfobj->section_infos[shdr->sh_link];
     const ElfSectionInfo *strinfo = &elfobj->section_infos[symhdr->sh_link];
     const ElfSectionInfo *dst_info = &elfobj->section_infos[shdr->sh_info];
-    assert(dst_info->shdr->sh_type == SHT_PROGBITS || dst_info->shdr->sh_type == SHT_INIT_ARRAY ||
-           dst_info->shdr->sh_type == SHT_FINI_ARRAY ||
-           dst_info->shdr->sh_type == SHT_PREINIT_ARRAY);
+    if (dst_info->shdr->sh_type != SHT_PROGBITS && dst_info->shdr->sh_type != SHT_INIT_ARRAY &&
+        dst_info->shdr->sh_type != SHT_FINI_ARRAY &&
+        dst_info->shdr->sh_type != SHT_PREINIT_ARRAY)
+      error("illegal rela target section type");
     if (dst_info->progbits.content == NULL) {
       // Target section is not collected, so skip relocation.
       continue;
@@ -442,8 +449,10 @@ static int resolve_rela_elfobj(LinkEditor *ld, ElfObj *elfobj) {
 
     for (size_t j = 0, n = shdr->sh_size / sizeof(Elf64_Rela); j < n; ++j) {
       const Elf64_Rela *rela = &relas[j];
-      assert(ELF64_R_SYM(rela->r_info) < elfobj->symtab_section->symtab.count);
-      const Elf64_Sym *sym = &symhdrinfo->symtab.syms[ELF64_R_SYM(rela->r_info)];
+      Elf64_Xword symidx = ELF64_R_SYM(rela->r_info);
+      if (symidx >= symhdrinfo->symtab.count)
+        error("relocation symbol index out of range");
+      const Elf64_Sym *sym = &symhdrinfo->symtab.syms[symidx];
       work.address = calc_rela_sym_address(ld, elfobj, rela, sym, strinfo);
 
       work.p = dst_info->progbits.content + rela->r_offset;
@@ -768,7 +777,11 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
       return false;
     }
     fp = fdopen(fd, "wb");
-    assert(fp != NULL);
+    if (fp == NULL) {
+      close(fd);
+      perror("fdopen failed");
+      return false;
+    }
   }
 
   Strtab shstrtab;
@@ -959,7 +972,7 @@ static void collect_out_symbols_elfobj(
     case STB_GLOBAL:
       address = ld_symbol_address(ld, alloc_name(label, NULL, false));
       break;
-    default: assert(false); break;
+    default: continue;
     }
 
     OutSymbol *ds = calloc_or_die(sizeof(*ds));

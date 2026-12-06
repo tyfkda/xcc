@@ -33,7 +33,10 @@ Type *fix_array_size(Type *type, Initializer *init, const Token *token) {
       is_str = is_char_type(type->pa.ptrof, single->str.kind);
       break;
     case EX_COMPLIT:
-      assert(single->type->kind == TY_ARRAY);
+      if (single->type->kind != TY_ARRAY) {
+        parse_error(PE_NOFATAL, token, "array initializer expected");
+        return type;
+      }
       if (arr_len == -1) {
         type = single->type;
       } else {
@@ -417,7 +420,8 @@ static void store_to_current_position(InitFlattener *flattener, Initializer *ini
     intptr_t index = VOIDP2INT(indices->data[d]);
     assert(index >= 0);
     if (index >= target->multi->len) {
-      assert(type->kind == TY_ARRAY && (type->pa.length == LEN_UND || type->pa.length == LEN_FAM));
+      if (!(type->kind == TY_ARRAY && (type->pa.length == LEN_UND || type->pa.length == LEN_FAM)))
+        return;
       Vector *multi = target->multi;
       while (index >= multi->len)
         vec_push(multi, NULL);

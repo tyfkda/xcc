@@ -353,7 +353,8 @@ static inline void construct_load_commands(
       filesize = ALIGN(filesize, section->align) + size;
     } else {
       size_t size = section->bss_size;
-      assert(size > 0);
+      if (size <= 0)
+        continue;
       vmsize = ALIGN(vmsize, section->align) + size;
     }
   }

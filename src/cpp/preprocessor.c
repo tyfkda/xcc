@@ -280,7 +280,8 @@ char *find_include_file(const char **pp, Stream *stream, bool is_next) {
 
     set_source_string(p, stream->filename, stream->lineno);
     Token *ident = match(TK_IDENT);
-    assert(ident != NULL);
+    if (ident == NULL)
+      break;
     if (!can_expand_ident(ident->ident))
       break;
     Vector *tokens = new_vector();

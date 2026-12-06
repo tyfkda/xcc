@@ -192,8 +192,7 @@ static VReg *gen_cast(Expr *expr) {
   }
 
   size_t dst_size = type_size(dst_type);
-  if (vreg->flag & VRF_CONST) {
-    assert(!(vreg->flag & VRF_FLONUM));  // No const vreg for flonum.
+  if ((vreg->flag & VRF_CONST) && !(vreg->flag & VRF_FLONUM)) {
     Fixnum value = vreg->fixnum;
     if (dst_size < (1U << vreg->vsize) && dst_size < sizeof(Fixnum)) {
       // Assume that integer is represented in Two's complement

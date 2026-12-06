@@ -423,7 +423,8 @@ static inline void read_linking_init_funcs(WasmObj *wasmobj, unsigned char *p) {
   for (uint32_t i = 0; i < count; ++i) {
     /*uint32_t priority =*/ read_uleb128(p, &p);  // TODO: Sort by priority.
     uint32_t index = read_uleb128(p, &p);
-    assert(index < (uint32_t)wasmobj->linking.symtab->len);
+    if (index >= (uint32_t)wasmobj->linking.symtab->len)
+      error("illegal init_func symbol index: %u", index);
     SymbolInfo *sym = wasmobj->linking.symtab->data[index];
     vec_push(init_funcs, sym);
   }
@@ -477,9 +478,7 @@ static DataSegmentForLink *find_target_data_segment(
   if (hi >= (int)count)
     return NULL;
   DataSegmentForLink *p = &data_segments[hi];
-  assert(offset >= p->offset);
-  assert(offset < p->offset + p->size);
-  return offset < p->offset + p->size ? p : NULL;
+  return (offset >= p->offset && offset - p->offset < p->size) ? p : NULL;
 }
 
 static void read_reloc(WasmObj *wasmobj, unsigned char *p, int is_data) {
@@ -493,7 +492,8 @@ static void read_reloc(WasmObj *wasmobj, unsigned char *p, int is_data) {
 
   DataSegmentForLink *data_segments = wasmobj->data.segments;
   uint32_t data_segment_count = wasmobj->data.count;
-  assert(!is_data || data_segments != NULL);
+  if (is_data && data_segments == NULL && count > 0)
+    error("data relocation without data section");
 
   RelocInfo *relocs = NULL;
   if (count > 0) {
@@ -527,7 +527,8 @@ static void read_reloc(WasmObj *wasmobj, unsigned char *p, int is_data) {
       if (is_data) {  // Relocation is exist, so the correspoinding segment is not bss.
         DataSegmentForLink *ds = find_target_data_segment(data_segments, data_segment_count,
                                                           offset);
-        assert(ds != NULL);
+        if (ds == NULL)
+          error("invalid data relocation offset: 0x%x", offset);
         ds->is_bss = false;
       }
     }
@@ -587,9 +588,9 @@ static inline void retrieve_elements_symbol_index(WasmObj *wasmobj) {
       // Replace correspoinding element from function index to symbol index.
       for (uint32_t iseg = 0; iseg < wasmobj->elem.count; ++iseg) {
         ElemSegmentForLink *segment = &wasmobj->elem.segments[iseg];
-        if (funcidx >= segment->start && funcidx < segment->start + segment->count) {
-          assert(segment->content[funcidx - segment->start] == funcidx ||
-                 segment->content[funcidx - segment->start] == symidx);
+        if (funcidx >= segment->start && funcidx - segment->start < segment->count) {
+          if (symidx >= (uint32_t)wasmobj->linking.func_symtab->len)
+            error("illegal function symbol index in reloc: %u", symidx);
           segment->content[funcidx - segment->start] = symidx;
           break;
         }

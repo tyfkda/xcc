@@ -92,7 +92,11 @@ static Expr *proc_builtin_nan(const Token *ident) {
 static VReg *gen_builtin_va_start(Expr *expr) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 2);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' expects 2 arguments, but %d",
+                args->len);
+    return NULL;
+  }
   assert(curfunc != NULL);
 
   Expr *ap = args->data[0];
@@ -114,12 +118,13 @@ static VReg *gen_builtin_va_start(Expr *expr) {
   //   var = var->unary.sub;
 
   const Vector *params = curfunc->params;
-  assert(params != NULL);
-  assert(params->len > 0);
+  if (!curfunc->type->func.vaargs || params == NULL || params->len <= 0) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' used in function with fixed args");
+    return NULL;
+  }
 
   bool is_last = false;
   if (var->kind == EX_VAR) {
-    assert(curfunc->type->func.vaargs);
     VarInfo *varinfo = params->data[params->len - 1];
     is_last = equal_name(var->var.name, varinfo->ident->ident);
   }
@@ -174,19 +179,24 @@ static VReg *gen_builtin_va_start(Expr *expr) {
 static VReg *gen_builtin_va_start(Expr *expr) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 2);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' expects 2 arguments, but %d",
+                args->len);
+    return NULL;
+  }
   assert(curfunc != NULL);
   Expr *var = strip_cast(args->data[1]);
   // if (var->kind == EX_REF)
   //   var = var->unary.sub;
 
   const Vector *params = curfunc->params;
-  assert(params != NULL);
-  assert(params->len > 0);
+  if (!curfunc->type->func.vaargs || params == NULL || params->len <= 0) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' used in function with fixed args");
+    return NULL;
+  }
 
   bool is_last = false;
   if (var->kind == EX_VAR) {
-    assert(curfunc->type->func.vaargs);
     VarInfo *varinfo = params->data[params->len - 1];
     is_last = equal_name(var->var.name, varinfo->ident->ident);
   }
@@ -265,19 +275,24 @@ static VReg *gen_builtin_va_start(Expr *expr) {
 static VReg *gen_builtin_va_start(Expr *expr) {
   assert(expr->kind == EX_FUNCALL);
   Vector *args = expr->funcall.args;
-  assert(args->len == 2);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' expects 2 arguments, but %d",
+                args->len);
+    return NULL;
+  }
   assert(curfunc != NULL);
   Expr *var = strip_cast(args->data[1]);
   if (var->kind == EX_REF)
     var = var->unary.sub;
 
   const Vector *params = curfunc->params;
-  assert(params != NULL);
-  assert(params->len > 0);
+  if (!curfunc->type->func.vaargs || params == NULL || params->len <= 0) {
+    parse_error(PE_NOFATAL, expr->token, "`__builtin_va_start' used in function with fixed args");
+    return NULL;
+  }
 
   bool is_last = false;
   if (var->kind == EX_VAR) {
-    assert(curfunc->type->func.vaargs);
     VarInfo *varinfo = params->data[params->len - 1];
     is_last = equal_name(var->var.name, varinfo->ident->ident);
   }

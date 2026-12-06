@@ -26,7 +26,8 @@ static void emit_global_number(void *ud, const Type *type, Expr *var, Fixnum off
       Fixnum v = offset;
       if (var != NULL) {
         if (var->type->kind == TY_FUNC) {
-          assert(offset == 0);
+          if (offset != 0)
+            error("function pointer with offset is not supported");
           v += get_indirect_function_index(var->var.name);
         } else {
           GVarInfo *gvinfo = get_gvar_info(var);
@@ -98,7 +99,8 @@ static void emit_number(void *ud, const Type *type, Expr *var, Fixnum offset) {
   if (var != NULL) {
     assert(var->kind == EX_VAR);
     if (var->type->kind == TY_FUNC) {
-      assert(v == 0);
+      if (v != 0)
+        error("function pointer with offset is not supported");
       v = get_indirect_function_index(var->var.name);
 
       FuncInfo *finfo = table_get(&func_info_table, var->var.name);
@@ -470,7 +472,8 @@ static void emit_elems_section(EmitWasm *ew) {
       VERBOSE("%.*s (%u)\n", NAMES(name), target->index);
     } else {
       target = table_get(&func_info_table, alias->ident->ident);
-      assert(target != NULL);
+      if (target == NULL)
+        error("alias target not defined: %.*s", NAMES(alias->ident->ident));
       VERBOSE("%.*s (alias: %u)\n", NAMES(name), target->index);
     }
     data_leb128(&elems_section, -1, target->index);  // elem function index
@@ -652,7 +655,8 @@ static inline uint32_t emit_linking_symtab_function(DataStorage *linking_section
   for (int i = 0; i < alias_funcs.len; ++i) {
     FuncInfo *finfo = alias_funcs.data[i];
     FuncInfo *alias = table_get(&func_info_table, finfo->varinfo->global.alias->ident->ident);
-    assert(alias != NULL);
+    if (alias == NULL)
+      error("alias target not defined: %.*s", NAMES(finfo->varinfo->global.alias->ident->ident));
     emit_linking_symtab_function_sub(linking_section, finfo, finfo->func_name, alias);
     ++count;
   }
@@ -734,7 +738,8 @@ static inline uint32_t emit_linking_symtab_global(EmitWasm *ew, DataStorage *lin
   for (int i = 0; i < alias_vars.len; ++i) {
     GVarInfo *gvinfo = alias_vars.data[i];
     GVarInfo *alias = table_get(&gvar_info_table, gvinfo->varinfo->global.alias->ident->ident);
-    assert(alias != NULL);
+    if (alias == NULL)
+      error("alias target not defined: %.*s", NAMES(gvinfo->varinfo->global.alias->ident->ident));
     emit_linking_symtab_global_sub(ew, linking_section, gvinfo, 0, alias);
     ++count;
   }
