@@ -189,7 +189,7 @@ static Expr *parse_generic(void) {
   }
   if (default_value == NULL) {
     parse_error(PE_NOFATAL, target->token, "no matching type found");
-    default_value = exprs->data[0];
+    default_value = exprs->len > 0 ? exprs->data[0] : new_expr_fixlit(&tyInt, target->token, 0);
   }
   return default_value;
 }

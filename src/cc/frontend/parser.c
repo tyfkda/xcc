@@ -360,9 +360,17 @@ static Stmt *parse_if(const Token *tok) {
   cond = used_as_value(cond);
   const Token *rpar = consume(TK_RPAR, "`)' expected");
   Stmt *tblock = parse_stmt();
+  if (tblock == NULL) {
+    parse_error(PE_NOFATAL, tok, "statement expected");
+    tblock = new_stmt(ST_EMPTY, tok);
+  }
   Stmt *fblock = NULL;
   if (match(TK_ELSE)) {
     fblock = parse_stmt();
+    if (fblock == NULL) {
+      parse_error(PE_NOFATAL, tok, "statement expected");
+      fblock = new_stmt(ST_EMPTY, tok);
+    }
   } else {
     // `if (x); else ...` is often intentional, so warn only without `else`.
     check_stray_semicol(rpar, tblock, "if statement");
@@ -389,6 +397,10 @@ static Stmt *parse_switch(const Token *tok) {
   loop_scope.swtch = stmt;
 
   Stmt *body = parse_stmt();
+  if (body == NULL) {
+    parse_error(PE_NOFATAL, tok, "statement expected");
+    body = new_stmt(ST_EMPTY, tok);
+  }
   body->parent = stmt;
   stmt->switch_.body = body;
 
@@ -461,6 +473,10 @@ static Stmt *parse_while(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
+  if (body == NULL) {
+    parse_error(PE_NOFATAL, tok, "statement expected");
+    body = new_stmt(ST_EMPTY, tok);
+  }
   check_stray_semicol(rpar, body, "while loop");
   body->parent = stmt;
   stmt->while_.body = body;
@@ -476,6 +492,10 @@ static Stmt *parse_do_while(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
+  if (body == NULL) {
+    parse_error(PE_NOFATAL, tok, "statement expected");
+    body = new_stmt(ST_EMPTY, tok);
+  }
   body->parent = stmt;
   stmt->while_.body = body;
 
@@ -543,6 +563,10 @@ static Stmt *parse_for(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
+  if (body == NULL) {
+    parse_error(PE_NOFATAL, tok, "statement expected");
+    body = new_stmt(ST_EMPTY, tok);
+  }
   check_stray_semicol(rpar, body, "for loop");
   body->parent = stmt;
   stmt->for_.body = body;
@@ -918,9 +942,9 @@ static void handle_attribute(
       parse_error(PE_NOFATAL, init->token, "__alias__ with initializer");
       return;
     }
-    if (exprs->len != 1 ||
+    if (exprs == NULL || exprs->len != 1 ||
         (target = exprs->data[0], target->kind != EX_STR || target->str.kind != STR_CHAR)) {
-      const Token *tok = exprs->len > 0 ? ((Expr*)exprs->data[0])->token : err_token;
+      const Token *tok = (exprs != NULL && exprs->len > 0) ? ((Expr*)exprs->data[0])->token : err_token;
       parse_error(PE_NOFATAL, tok, "string expected for `__alias__'");
       return;
     }
