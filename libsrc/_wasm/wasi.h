@@ -100,7 +100,7 @@ enum Filetype {
   FILETYPE_SYMBOLIC_LINK,
 };
 
-WASI_MODULE int args_sizes_get(int *pargc, int *plen);
+WASI_MODULE int args_sizes_get(size_t *pargc, size_t *plen);
 WASI_MODULE int args_get(char **pargv, char *pstr);
 WASI_MODULE _Noreturn void proc_exit(int);
 
@@ -120,7 +120,7 @@ WASI_MODULE int path_filestat_get(int fd, int flags, const char *path, size_t pa
 WASI_MODULE int fd_read(int fd, const void *iov, int count, size_t *out);
 WASI_MODULE int fd_write(int fd, const void *iov, int count, size_t *out);
 WASI_MODULE int fd_close(int fd);
-WASI_MODULE int fd_seek(int fd, int64_t offset, int whence, size_t *psize);
+WASI_MODULE int fd_seek(int fd, int64_t offset, int whence, uint64_t *psize);
 WASI_MODULE int fd_filestat_get(int fd, Filestat *out);
 
 WASI_MODULE int clock_time_get(int clockid, uint64_t precision, uint64_t *out);

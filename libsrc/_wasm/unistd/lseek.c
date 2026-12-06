@@ -3,7 +3,7 @@
 #include "../wasi.h"
 
 off_t lseek(int fd, off_t offset, int whence) {
-  size_t size;
+  uint64_t size = 0;
   int result = fd_seek(fd, offset, whence, &size);
   if (result == 0)
     return size;
