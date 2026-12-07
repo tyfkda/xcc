@@ -35,6 +35,8 @@ function test_basic() {
 }
 
 function test_goto() {
+  begin_test_suite "Goto"
+
   compile_error 'goto no-label' 'int main(){ goto label; }'
   compile_error 'goto dup-label' 'int main(){ label: goto label; label:; }'
   compile_error 'label without next statement' 'int main(){ goto label; label: }'
@@ -69,6 +71,7 @@ non_ancestor:
   return acc;
 }'
 
+  end_test_suite
 }
 
 function test_struct() {
@@ -357,6 +360,7 @@ test_ssa() {
 }
 
 test_basic
+test_goto
 test_struct
 test_bitfield
 test_initializer
