@@ -342,15 +342,30 @@ static bool parse_vardecl(Vector *stmts) {
   return true;
 }
 
+// Warn `if (x);`, `while (x);` and `for (...);`.
+// A `;` on the next line is treated as an intentional empty body.
+static void check_stray_semicol(const Token *rpar, const Stmt *body, const char *what) {
+  assert(body != NULL);
+  if (rpar == NULL || body->kind != ST_EMPTY)
+    return;
+  const Token *semicol = body->token;
+  assert(semicol != NULL);
+  if (semicol->kind == TK_SEMICOL && semicol->line == rpar->line)
+    parse_error(PE_WARNING, semicol, "%s has empty body", what);
+}
+
 static Stmt *parse_if(const Token *tok) {
   consume(TK_LPAR, "`(' expected");
   Expr *cond = parse_expr();
   cond = used_as_value(cond);
-  consume(TK_RPAR, "`)' expected");
+  const Token *rpar = consume(TK_RPAR, "`)' expected");
   Stmt *tblock = parse_stmt();
   Stmt *fblock = NULL;
   if (match(TK_ELSE)) {
     fblock = parse_stmt();
+  } else {
+    // `if (x); else ...` is often intentional, so warn only without `else`.
+    check_stray_semicol(rpar, tblock, "if statement");
   }
   Stmt *stmt = new_stmt_if(tok, make_cond(cond), tblock, fblock);
   tblock->parent = stmt;
@@ -439,13 +454,14 @@ static Stmt *parse_while(const Token *tok) {
   consume(TK_LPAR, "`(' expected");
   Expr *cond = make_cond(parse_expr());
   cond = used_as_value(cond);
-  consume(TK_RPAR, "`)' expected");
+  const Token *rpar = consume(TK_RPAR, "`)' expected");
 
   Stmt *stmt = new_stmt_while(tok, cond, NULL);
 
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
+  check_stray_semicol(rpar, body, "while loop");
   body->parent = stmt;
   stmt->while_.body = body;
 
@@ -516,9 +532,10 @@ static Stmt *parse_for(const Token *tok) {
     cond = make_cond(e);
     consume(TK_SEMICOL, "`;' expected");
   }
-  if (!match(TK_RPAR)) {
+  const Token *rpar = match(TK_RPAR);
+  if (rpar == NULL) {
     post = parse_expr();
-    consume(TK_RPAR, "`)' expected");
+    rpar = consume(TK_RPAR, "`)' expected");
   }
 
   Stmt *stmt = new_stmt_for(tok, pre, cond, post, NULL);
@@ -526,6 +543,7 @@ static Stmt *parse_for(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
+  check_stray_semicol(rpar, body, "for loop");
   body->parent = stmt;
   stmt->for_.body = body;
 

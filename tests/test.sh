@@ -207,7 +207,7 @@ function test_error() {
   compile_error 'non-const case' 'int main(){int x=1; switch (x){case x: x=2;}}'
   compile_error 'vardecl is not stmt' 'int main(){ if (1) int x = 0; (void)x; }'
   compile_error 'extern only' 'extern int x; int main(){ x = 123; }'
-  compile_error 'for-var scoped' 'int main(){ for (int i = 0; i < 5; ++i) ; return i; }'
+  compile_error 'for-var scoped' 'int main(){ for (int i = 0; i < 5; ++i) {} return i; }'
   compile_error 'use void' 'void func(){} int main(){ int a = (int)func(); (void)a; }'
 
   # Reachability check.
