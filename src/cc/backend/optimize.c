@@ -467,9 +467,9 @@ static bool constant_folding(RegAlloc *ra, IR *ir) {
 #ifndef __NO_FLONUM
         if (ir->opr1->flag & VRF_FLONUM) {
           double d = ir->opr1->flonum.value;
-          bool u = ir->opr1->flag & VRF_UNSIGNED;
-          value = u ? (int64_t)(uint64_t)d : (int64_t)d;
-          value = wrap_value(value, 1 << ir->dst->vsize, u);
+          bool du = ir->dst->flag & VRF_UNSIGNED;
+          value = du ? (int64_t)(uint64_t)d : (int64_t)d;
+          value = wrap_value(value, 1 << ir->dst->vsize, du);
         } else
 #endif
         {
