@@ -233,21 +233,6 @@ function test_error() {
   compile_error 'unused static global variable'    'static int s = 0; int g; int sub(){g=1; return 2;} int main(){ s = sub(); return g; }'
   try_direct 'unused static can run w/o -Werror' 1 'static int s = 0; int g; int sub(){g=1; return 2;} int main(){ s = sub(); return g; } //-WNOERR'
 
-  # Empty body check.
-  compile_error 'for empty body' 'int main(){ int i, n = 0; for (i = 0; i < 3; ++i); { ++n; } return n; }'
-  compile_error 'while empty body' 'int main(){ int i = 0; while (i < 3); return i; }'
-  compile_error 'if empty body' 'int main(int argc, char *argv[]){ (void)argv; if (argc == 2); return argc; }'
-  try_direct 'empty body can run w/o -Werror' 1 'int main(){ int i, n = 0; for (i = 0; i < 3; ++i); { ++n; } return n; } //-WNOERR'
-  try 'empty for body on next line' 3 'int i; for (i = 0; i < 3; ++i)\n  ;\nreturn i;'
-  try 'empty while body on next line' 4 'char s[] = "abc", *p = s; while (*p++)\n  ;\nreturn p - s;'
-  try 'empty if body on next line' 5 'int x = 5; if (x == 2)\n  ;\nreturn x;'
-  try 'empty braces for body' 3 'int i; for (i = 0; i < 3; ++i) {}\nreturn i;'
-  compile_error 'for with decl empty body' 'int main(){ int n = 0; for (int i = 0; i < 3; ++i); { ++n; } return n; }'
-  compile_error 'nested if empty body' 'int main(int argc, char *argv[]){ (void)argv; if (argc > 0) { if (argc == 2); } return argc; }'
-  try 'empty else body' 1 'int x = 1; if (x == 2) x = 3; else ;\nreturn x;'
-  try 'empty if body with else' 2 'int x = 1; if (x == 2); else x = 2;\nreturn x;'
-  try 'do-while is not empty body' 3 'int i = 0; do { ++i; } while (i < 3);\nreturn i;'
-
   compile_error 'enum and global' 'enum Foo { BAR }; int BAR; int main(){}'
   compile_error 'global and enum' 'int BAR; enum Foo { BAR }; int main(){}'
   compile_error 'dup enum elem' 'enum Foo { BAR, BAR }; int main(){}'

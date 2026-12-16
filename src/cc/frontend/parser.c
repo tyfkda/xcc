@@ -342,14 +342,15 @@ static bool parse_vardecl(Vector *stmts) {
   return true;
 }
 
-// Warn `if (x);`, `while (x);` and `for (...);`, like clang's -Wempty-body.
+// Warn `if (x);`, `while (x);` and `for (...);`.
 // A `;` on the next line is treated as an intentional empty body.
-static void check_empty_body(const Token *rpar, const Stmt *body, const char *what) {
-  if (rpar == NULL || body == NULL || body->kind != ST_EMPTY)
+static void check_stray_semicol(const Token *rpar, const Stmt *body, const char *what) {
+  assert(body != NULL);
+  if (rpar == NULL || body->kind != ST_EMPTY)
     return;
   const Token *semicol = body->token;
-  if (semicol != NULL && semicol->kind == TK_SEMICOL && semicol->line != NULL &&
-      semicol->line == rpar->line)
+  assert(semicol != NULL);
+  if (semicol->kind == TK_SEMICOL && semicol->line == rpar->line)
     parse_error(PE_WARNING, semicol, "%s has empty body", what);
 }
 
@@ -363,8 +364,8 @@ static Stmt *parse_if(const Token *tok) {
   if (match(TK_ELSE)) {
     fblock = parse_stmt();
   } else {
-    // `if (x); else ...` is often intentional, so warn only without `else` (as clang does).
-    check_empty_body(rpar, tblock, "if statement");
+    // `if (x); else ...` is often intentional, so warn only without `else`.
+    check_stray_semicol(rpar, tblock, "if statement");
   }
   Stmt *stmt = new_stmt_if(tok, make_cond(cond), tblock, fblock);
   tblock->parent = stmt;
@@ -460,7 +461,7 @@ static Stmt *parse_while(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
-  check_empty_body(rpar, body, "while loop");
+  check_stray_semicol(rpar, body, "while loop");
   body->parent = stmt;
   stmt->while_.body = body;
 
@@ -542,7 +543,7 @@ static Stmt *parse_for(const Token *tok) {
   SAVE_LOOP_SCOPE(save, stmt, stmt);
 
   Stmt *body = parse_stmt();
-  check_empty_body(rpar, body, "for loop");
+  check_stray_semicol(rpar, body, "for loop");
   body->parent = stmt;
   stmt->for_.body = body;
 
