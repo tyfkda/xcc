@@ -66,6 +66,22 @@ TEST(sscanf) {
     int result = sscanf("pos: 123  ", "pos: %d%n", &i, &n);
     EXPECT_TRUE(result == 1 && i == 123 && n == 8);
   }
+
+  {
+    char s1[8] = "zzzzzzz", s2[8] = "zzzzzzz";
+    int result = sscanf("ab", "%7s%7s", s1, s2);
+    EXPECT_TRUE(result == 1 && strcmp(s1, "ab") == 0 && strcmp(s2, "zzzzzzz") == 0);
+  }
+  {
+    int i = -1;
+    int result = sscanf("", "%d", &i);
+    EXPECT_TRUE(result == EOF && i == -1);
+  }
+  {
+    int i = -1, j = -1;
+    int result = sscanf("1 ", "%d %d", &i, &j);
+    EXPECT_TRUE(result == 1 && i == 1 && j == -1);
+  }
 }
 
 XTEST_MAIN();

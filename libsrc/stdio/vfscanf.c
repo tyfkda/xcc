@@ -185,7 +185,7 @@ static bool read_store_string(FILE *fp, int order, VaList *va) {
   size_t n = order > 0 ? order : SIZE_MAX;
   for (size_t i = 0; i < n; ++i) {
     int c = fgetc(fp);
-    if (c == '\0') {
+    if (c == EOF) {
       if (i == 0)
         return false;
       break;
@@ -235,6 +235,20 @@ int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap) {
             break;
         }
 
+        if (c == 'n') {  // No input is consumed, and `count` is not incremented.
+          long pos = ftell(fp);
+          if (pos == -1)  // Error.
+            return count;
+          int *q = va_arg(va.ap, int*);
+          *q = pos;
+          continue;
+        }
+
+        int c2 = fgetc(fp);
+        if (c2 == EOF)  // Input failure.
+          return count > 0 ? count : EOF;
+        ungetc(c2, fp);
+
         switch (c) {
         case 'u':
           // No special handling for unsigned?
@@ -271,19 +285,6 @@ int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap) {
             continue;
           }
           break;
-        case 'n':
-          {
-            long pos = ftell(fp);
-            if (pos == -1) {
-              // error
-            } else {
-              int *p = va_arg(va.ap, int*);
-              *p = pos;
-              // No need to increment the `count`.
-              continue;
-            }
-          }
-          break;
         default:  // Unsupported.
           break;
         }
@@ -294,6 +295,8 @@ int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap) {
 
     int in = fgetc(fp);
     if (c != in) {
+      if (in == EOF)  // Input failure.
+        return count > 0 ? count : EOF;
       ungetc(in, fp);
       break;
     }
