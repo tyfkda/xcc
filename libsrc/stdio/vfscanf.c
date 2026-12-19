@@ -200,19 +200,35 @@ static bool read_store_string(FILE *fp, int order, VaList *va) {
   return true;
 }
 
+static bool read_store_chars(FILE *fp, int order, VaList *va) {
+  char *p = va_arg(va->ap, char*);
+  int n = order > 0 ? order : 1;
+  for (int i = 0; i < n; ++i) {
+    int c = fgetc(fp);
+    if (c == EOF)
+      return i > 0;
+    *p++ = c;
+  }
+  // Not null-terminated.
+  return true;
+}
+
+static void skip_spaces(FILE *fp) {
+  int c;
+  while (c = fgetc(fp), isspace(c))
+    ;
+  ungetc(c, fp);
+}
+
 int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap) {
   int count = 0;
   int c;
   VaList va;
   va_copy(va.ap, ap);
   for (const unsigned char *p = (unsigned char*)format; (c = *p) != '\0'; ++p) {
-    if ((c == '%' && (p[1] != '%' && p[1] != 'n')) || isspace(c)) {
-      int c2;
-      while (c2 = fgetc(fp), isspace(c2))
-        ;
-      ungetc(c2, fp);
-      if (c != '%')
-        continue;
+    if (isspace(c)) {
+      skip_spaces(fp);
+      continue;
     }
 
     if (c == '%') {
@@ -243,6 +259,15 @@ int vfscanf(FILE *restrict fp, const char *restrict format, va_list ap) {
           *q = pos;
           continue;
         }
+
+        if (c == 'c' && long_count == 0) {  // Leading white-spaces are not skipped. `%lc` is not supported.
+          if (!read_store_chars(fp, order, &va))  // Input failure.
+            return count > 0 ? count : EOF;
+          ++count;
+          continue;
+        }
+
+        skip_spaces(fp);
 
         int c2 = fgetc(fp);
         if (c2 == EOF)  // Input failure.

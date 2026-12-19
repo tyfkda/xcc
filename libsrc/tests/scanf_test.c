@@ -56,6 +56,18 @@ TEST(sscanf) {
   }
 
   {
+    char c1 = '?', c2 = '?';
+    int result = sscanf("a b", "%c%c", &c1, &c2);
+    EXPECT_TRUE(result == 2 && c1 == 'a' && c2 == ' ');
+  }
+  {
+    char s[4] = "zzz";
+    char c = '?';
+    int result = sscanf(" abc", "%2c%c", s, &c);
+    EXPECT_TRUE(result == 2 && memcmp(s, " az", 3) == 0 && c == 'b');
+  }
+
+  {
     int i = -1;
     int result = sscanf("auto-whiltespaces: \t\n 333", "auto-whiltespaces:%d", &i);
     EXPECT_TRUE(result == 1 && i == 333);
