@@ -36,7 +36,7 @@ export class WaProc {
 
     // Use JSPI to support suspending.
     if (instance.exports._start) {
-      const promise = WebAssembly.promising(instance.exports._start as Function)
+      const promise = WebAssembly.promising(instance.exports._start as () => void)
       return await promise()
     }
   }

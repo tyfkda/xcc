@@ -872,8 +872,8 @@ export class DisWasm {
 
   private findNameInfo(): void {
     const offsetSaved = this.bufferReader.getOffset()
-    let len = 0
-    let offset = 0
+    let len: number
+    let offset: number
     let importFuncCount = 0
     let importGlobalCount = 0
     let importTableCount = 0
@@ -891,7 +891,7 @@ export class DisWasm {
           case ImportKind.FUNC:
             {
               /*const typeIndex =*/ this.bufferReader.readUleb128()
-              /*const index =*/ this.funcs.size
+              // const index = this.funcs.size
               ++importFuncCount
             }
             break
@@ -1556,10 +1556,10 @@ export class DisWasm {
     const segnum = this.bufferReader.readUleb128()
     for (let i = 0; i < segnum; ++i) {
       /*const flag =*/ this.bufferReader.readUleb128()
-      let start = 0
-      if (this.bufferReader.readu8() !== Opcode.I32_CONST ||
-          (start = this.bufferReader.readUleb128(),
-           this.bufferReader.readu8() !== Opcode.END))
+      if (this.bufferReader.readu8() !== Opcode.I32_CONST)
+        throw 'Unsupported elem section'
+      const start = this.bufferReader.readUleb128()
+      if (this.bufferReader.readu8() !== Opcode.END)
         throw 'Unsupported elem section'
       const count = this.bufferReader.readUleb128()
       const elements = [...Array(count)].map(_ => {
@@ -1567,7 +1567,7 @@ export class DisWasm {
         let customName = this.getCustomName(CustomNameType.FUNCTION, index)
         if (customName == null && this.funcs.has(index)) {
           const [_mod, name] = this.funcs.get(index)!
-          customName = `\$${name}`
+          customName = `$${name}`
         }
         return customName ?? `${index}`
       })
@@ -1751,10 +1751,10 @@ export class DisWasm {
     for (let i = 0; i < num; ++i) {
       const offset = this.bufferReader.getOffset()
       /*const flag =*/ this.bufferReader.readUleb128()
-      let start = 0
-      if (this.bufferReader.readu8() !== Opcode.I32_CONST ||
-          (start = this.bufferReader.readUleb128(),
-           this.bufferReader.readu8() !== Opcode.END))
+      if (this.bufferReader.readu8() !== Opcode.I32_CONST)
+        throw 'Unsupported data section'
+      const start = this.bufferReader.readUleb128()
+      if (this.bufferReader.readu8() !== Opcode.END)
         throw 'Unsupported data section'
       const datasize = this.bufferReader.readUleb128()
       const data = new Array<string>(datasize)

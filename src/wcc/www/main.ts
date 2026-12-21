@@ -362,7 +362,7 @@ function start() {
     },
     async saveFile(event: Event): Promise<boolean> {
       event?.preventDefault()
-      let result = false
+      let result: boolean
       if (this.canAccessLocalFile) {
         if (this.fileHandle == null)
           return await this.saveFileAs(event)
