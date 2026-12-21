@@ -22,29 +22,31 @@
     "node": ">=20.0"
   },
   "devDependencies": {
-    "@types/alpinejs": "^3.13.11",
-    "@types/node": "^26.6.2",
+    "@types/alpinejs": "^3.17.0",
+    "@types/node": "^26.6.12",
     "@types/path-browserify": "^1.0.3",
-    "@typescript-eslint/eslint-plugin": "^8.70.0",
-    "@typescript-eslint/parser": "^8.70.0",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
     "commander": "^15.0.0",
+    "eslint": "^10.17.0",
     "sass": "^1.104.0",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "vite": "^8.2.2"
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@wasmer/wasi": "^0.12.0",
     "@wasmer/wasmfs": "^0.12.0",
     "alpinejs": "^3.17.2",
     "buffer": "^6.0.3",
-    "core-js": "^3.50.0",
+    "core-js": "^3.52.0",
     "fflate": "^0.8.3",
     "path-browserify": "^1.0.1",
     "split.js": "^1.6.5"
   },
   "allowScripts": {
-    "core-js@3.50.0": true,
+    "core-js@3.52.0": true,
     "fsevents@2.3.3": true,
     "@parcel/watcher@2.6.0": true
   }
