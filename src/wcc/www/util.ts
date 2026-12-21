@@ -2,7 +2,7 @@ let terminal: any
 
 export class CompileErrorInfo {
   constructor(public terminalLineNo: number, public sourceLineNo: number, public message: string,
-              public colStart: number = 0, public tokenLength: number = Infinity) {
+              public colStart: number = 1, public tokenLength: number = Infinity) {
   }
 }
 
@@ -15,7 +15,7 @@ export class Util {
     return x < min ? min : x > max ? max : x
   }
 
-  public static async bolbToBase64(blob: Blob): Promise<string> {
+  public static async blobToBase64(blob: Blob): Promise<string> {
     return await new Promise(resolve => {
       const reader = new FileReader()
       reader.onloadend = () => resolve((reader.result as string).replace(/data:.*\/.*;base64,/, ''))

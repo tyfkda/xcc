@@ -42,12 +42,12 @@ export class WaProc {
   }
 
   private async loadWasm(wasmPath: string): Promise<WebAssembly.Instance> {
-    const bin = this.wasmFs.fs.readFileSync(wasmPath) as Uint8Array
+    const bin = this.wasmFs.fs.readFileSync(wasmPath) as Uint8Array<ArrayBuffer>
     if (bin == null) {
       throw 'File not found'
     }
 
-    const obj = await WebAssembly.instantiate(bin.buffer, this.imports)
+    const obj = await WebAssembly.instantiate(bin, this.imports)
     const instance = obj.instance
 
     if (instance.exports.memory) {

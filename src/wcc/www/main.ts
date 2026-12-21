@@ -323,7 +323,7 @@ function start() {
           params.code = code
         } else {
           const blob = await Util.compressText(code)
-          const compressed = await Util.bolbToBase64(blob)
+          const compressed = await Util.blobToBase64(blob)
           params.codez = compressed
         }
         const args = this.args.trim()
