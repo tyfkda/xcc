@@ -143,20 +143,25 @@
 
 #elif defined(__riscv)
 
-#define SYSCALL(no, ...) \
-    __asm volatile( \
-        "li a7, %0\n" /* immediate only */ \
-        "ecall" \
-        : /* no output*/ \
-        : "ri"(no), ## __VA_ARGS__)
-
-#define SYSCALL_RET(no, ret, ...) \
-    __asm volatile( \
-        "li a7, %1\n" /* immediate only */ \
-        "ecall\n" \
-        "mv %0, a0" \
+/* The syscall ABI uses a0 through a3 for the arguments below. */
+#define RISCV_SYSCALL_IMPL(no, ret, moves, ...) \
+    __asm__ volatile( \
+        moves "\nmv a7, %1\necall\nmv %0, a0" \
         : "=r"(ret) \
-        : "ri"(no), ## __VA_ARGS__)
+        : "r"(no), ## __VA_ARGS__ \
+        : "a0", "a1", "a2", "a3", "a7", "memory")
+
+#define RISCV_SYSCALL_0(no, ret, ...) RISCV_SYSCALL_IMPL(no, ret, "", ## __VA_ARGS__)
+#define RISCV_SYSCALL_1(no, ret, ...) RISCV_SYSCALL_IMPL(no, ret, "mv a0, %2", __VA_ARGS__)
+#define RISCV_SYSCALL_2(no, ret, ...) RISCV_SYSCALL_IMPL(no, ret, "mv a0, %2\nmv a1, %3", __VA_ARGS__)
+#define RISCV_SYSCALL_3(no, ret, ...) RISCV_SYSCALL_IMPL(no, ret, "mv a0, %2\nmv a1, %3\nmv a2, %4", __VA_ARGS__)
+#define RISCV_SYSCALL_4(no, ret, ...) RISCV_SYSCALL_IMPL(no, ret, "mv a0, %2\nmv a1, %3\nmv a2, %4\nmv a3, %5", __VA_ARGS__)
+#define RISCV_SYSCALL_SELECT(_0, _1, _2, _3, _4, NAME, ...) NAME
+#define SYSCALL_RET(no, ret, ...) \
+    RISCV_SYSCALL_SELECT(_, ## __VA_ARGS__, RISCV_SYSCALL_4, RISCV_SYSCALL_3, \
+                         RISCV_SYSCALL_2, RISCV_SYSCALL_1, RISCV_SYSCALL_0)(no, ret, ## __VA_ARGS__)
+#define SYSCALL(no, ...) \
+    do { long ignored; SYSCALL_RET(no, ignored, ## __VA_ARGS__); (void)ignored; } while (0)
 
 #define __NR_getcwd    17
 #define __NR_dup       23
