@@ -1289,7 +1289,7 @@ static void ld_collect_section_data(LinkEditor *ld) {
   }
 }
 
-int do_link(Vector *sources, const Options *opts) {
+int do_link_elf(Vector *sources, const Options *opts) {
   LinkEditor *ld = calloc_or_die(sizeof(*ld));
   ld_init(ld, sources->len);
   for (int i = 0; i < sources->len; ++i) {

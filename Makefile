@@ -53,18 +53,30 @@ ifneq ("$(NO_WCHAR)","")
 CFLAGS+=-D__NO_WCHAR
 endif
 
-ifneq ("$(PLATFORM)","")
-PLATFORM_UPPER:=$(shell echo "$(PLATFORM)" | tr \'[a-z]\' \'[A-Z]\')
-CFLAGS+=-DXCC_TARGET_PLATFORM=XCC_PLATFORM_$(PLATFORM_UPPER)
+UNAME:=$(shell uname)
+ifeq ("$(PLATFORM)","")
+  ifeq ("$(UNAME)","Darwin")
+    PLATFORM_UPPER:=APPLE
+  else
+    PLATFORM_UPPER:=POSIX
+  endif
+else
+  PLATFORM_UPPER:=$(shell echo "$(PLATFORM)" | tr \'[a-z]\' \'[A-Z]\')
+  CFLAGS+=-DXCC_TARGET_PLATFORM=XCC_PLATFORM_$(PLATFORM_UPPER)
 endif
 ifneq ("$(HOST_CC_PREFIX)","")
 CFLAGS+=-DHOST_CC_PREFIX=$(HOST_CC_PREFIX)
 endif
 
+ifeq ("$(PLATFORM_UPPER)","APPLE")
+  LD_PLATFORM_DIR:=$(LD_DIR)/macho
+else
+  LD_PLATFORM_DIR:=$(LD_DIR)/elf
+endif
+
 # For release build:
 # CFLAGS+=-DNDEBUG
 
-UNAME:=$(shell uname)
 ifeq ("$(UNAME):$(HOST_CC_PREFIX)", "Darwin:")
 LIBS:=
 else
@@ -91,7 +103,7 @@ cpp_SRCS:=$(wildcard $(CPP_DIR)/*.c) \
 as_SRCS:=$(wildcard $(AS_DIR)/*.c) \
 	$(wildcard $(AS_ARCH_DIR)/*.c) \
 	$(UTIL_DIR)/util.c $(UTIL_DIR)/bin_util.c $(UTIL_DIR)/table.c
-ld_SRCS:=$(wildcard $(LD_DIR)/*.c) $(wildcard $(LD_DIR)/elf/*.c) $(UTIL_DIR)/archive.c \
+ld_SRCS:=$(wildcard $(LD_DIR)/*.c) $(wildcard $(LD_PLATFORM_DIR)/*.c) $(UTIL_DIR)/archive.c \
 	$(UTIL_DIR)/util.c $(UTIL_DIR)/bin_util.c $(UTIL_DIR)/table.c
 
 src_as_CFLAGS:=-I$(AS_DIR)
@@ -130,7 +142,7 @@ $(OBJ_DIR)/%.o: $(1)/%.c $(PARENT_DEPS)
 		-c -o $$@ $$<
 endef
 XCC_SRC_DIRS:=$(XCC_DIR) $(CC1_FE_DIR) $(CC1_BE_DIR) $(CC1_DIR) $(CC1_ARCH_DIR) $(CPP_DIR) \
-	$(AS_DIR) $(AS_ARCH_DIR) $(LD_DIR) $(LD_DIR)/elf $(UTIL_DIR) $(DEBUG_DIR)
+	$(AS_DIR) $(AS_ARCH_DIR) $(LD_DIR) $(LD_PLATFORM_DIR) $(UTIL_DIR) $(DEBUG_DIR)
 $(foreach D, $(XCC_SRC_DIRS), $(eval $(call DEFINE_OBJ_TARGET,$(D))))
 
 $(OBJ_DIR):

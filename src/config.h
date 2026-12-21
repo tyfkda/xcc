@@ -122,14 +122,18 @@
 #elif XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
 
 # if XCC_TARGET_ARCH == XCC_ARCH_X64
-#  define CPU_TYPE     CPU_TYPE_X86_64
-#  define CPU_SUBTYPE  CPU_SUBTYPE_X86_ALL
-#  define MINREGSIZE   (1)
+#  define CPU_TYPE       CPU_TYPE_X86_64
+#  define CPU_SUBTYPE    CPU_SUBTYPE_X86_ALL
+#  define STUB_SIZE      6
+#  define PAGE_SIZE_VAL  0x1000ULL
+#  define MINREGSIZE     (1)
 
 # elif XCC_TARGET_ARCH == XCC_ARCH_AARCH64
-#  define CPU_TYPE     CPU_TYPE_ARM64
-#  define CPU_SUBTYPE  CPU_SUBTYPE_ARM_ALL
-#  define MINREGSIZE   (4)
+#  define CPU_TYPE       CPU_TYPE_ARM64
+#  define CPU_SUBTYPE    CPU_SUBTYPE_ARM_ALL
+#  define STUB_SIZE      12
+#  define PAGE_SIZE_VAL  0x4000ULL
+#  define MINREGSIZE     (4)
 
 # else
 #  error "Unsupported architecture"
