@@ -286,7 +286,14 @@ static int load_value(FILE *fp, VReg *vreg, RegAlloc *ra) {
 
 static void dump_value(FILE *fp, VReg *vreg, int valNo) {
   if (vreg->flag & VRF_CONST) {
-    fprintf(fp, "%" PRId64, vreg->fixnum);
+    if (vreg->flag & VRF_PTR) {
+      if (vreg->fixnum == 0)
+        fprintf(fp, "null");
+      else
+        fprintf(fp, "inttoptr (i64 %" PRId64 " to ptr)", vreg->fixnum);
+    } else {
+      fprintf(fp, "%" PRId64, vreg->fixnum);
+    }
   } else if (vreg->flag & _VRF_ALLOCATED) {
     fprintf(fp, "%%%d", valNo);
   } else {
@@ -322,12 +329,12 @@ static void dir_bofs(FILE *fp, IR *ir, RegAlloc *ra) {
 
   VReg *vreg = varinfo->local.vreg;
   if (vreg == NULL) {
-    fprintf(fp, "\t%%%d = getelementptr ptr, ptr %%V%.*s", valNoDst , NAMES(varinfo->ident->ident));
+    fprintf(fp, "\t%%%d = getelementptr i8, ptr %%V%.*s", valNoDst, NAMES(varinfo->ident->ident));
   } else {
-    fprintf(fp, "\t%%%d = getelementptr ptr, ptr %%V%d", valNoDst , vreg->virt + 1);
+    fprintf(fp, "\t%%%d = getelementptr i8, ptr %%V%d", valNoDst, vreg->virt + 1);
   }
   if (ir->bofs.offset != 0) {
-    fprintf(fp, ", i32 %" PRId64, ir->bofs.offset);
+    fprintf(fp, ", i64 %" PRId64, ir->bofs.offset);
   }
   fprintf(fp, "\n");
   store_dst(fp, dst, valNoDst, ra);
@@ -341,7 +348,7 @@ static void dir_iofs(FILE *fp, IR *ir, RegAlloc *ra) {
   char *label = quote_label(fmt_name(name));
   fprintf(fp, "\t%%%d = getelementptr i8, ptr @%s", valNoDst, label);
   if (ir->iofs.offset != 0) {
-    fprintf(fp, ", i64 %" PRId64 "\n", ir->iofs.offset);
+    fprintf(fp, ", i64 %" PRId64, ir->iofs.offset);
   }
   fprintf(fp, "\n");
   store_dst(fp, dst, valNoDst, ra);
@@ -355,11 +362,21 @@ static void dir_sofs(FILE *fp, IR *ir, RegAlloc *ra) {
 
 static void dir_load(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo = load_value(fp, ir->opr1, ra);
+  int ptrValNo = -1;
+  if (ir->load.offset != 0) {
+    ptrValNo = ++tmpValNo;
+    fprintf(fp, "\t%%%d = getelementptr i8, ptr ", ptrValNo);
+    dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, ", i64 %" PRId64 "\n", ir->load.offset);
+  }
 
   VReg *dst = ir->dst;
   int valNoDst = alloc_dst_val(dst);
   fprintf(fp, "\t%%%d = load %s, ptr ", valNoDst, get_llvm_type_from_vreg(ir->dst));
-  dump_value(fp, ir->opr1, valNo);
+  if (ptrValNo >= 0)
+    fprintf(fp, "%%%d", ptrValNo);
+  else
+    dump_value(fp, ir->opr1, valNo);
   fprintf(fp, "\n");
   store_dst(fp, dst, valNoDst, ra);
 }
@@ -367,11 +384,21 @@ static void dir_load(FILE *fp, IR *ir, RegAlloc *ra) {
 static void dir_store(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo1 = load_value(fp, ir->opr1, ra);
   int valNo2 = load_value(fp, ir->opr2, ra);
+  int ptrValNo = -1;
+  if (ir->store.offset != 0) {
+    ptrValNo = ++tmpValNo;
+    fprintf(fp, "\t%%%d = getelementptr i8, ptr ", ptrValNo);
+    dump_value(fp, ir->opr2, valNo2);
+    fprintf(fp, ", i64 %" PRId64 "\n", ir->store.offset);
+  }
 
   fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
   dump_value(fp, ir->opr1, valNo1);
   fprintf(fp, ", ptr ");
-  dump_value(fp, ir->opr2, valNo2);
+  if (ptrValNo >= 0)
+    fprintf(fp, "%%%d", ptrValNo);
+  else
+    dump_value(fp, ir->opr2, valNo2);
   fprintf(fp, "\n");
 }
 
@@ -410,29 +437,52 @@ static void dir_bop(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo2 = load_value(fp, ir->opr2, ra);
 
   VReg *dst = ir->dst;
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
 
   if (ir->dst->flag & VRF_PTR) {
     assert(ir->opr1->flag & VRF_PTR);
     assert(!(ir->opr2->flag & VRF_PTR));
-    fprintf(fp, "\t%%%d = getelementptr ptr, ptr ", valNoDst);
+    int idxValNo = valNo2;
+    bool negated = false;
+    if (ir->kind == IR_SUB) {
+      idxValNo = ++tmpValNo;
+      fprintf(fp, "\t%%%d = sub %s 0, ", idxValNo, get_llvm_type_from_vreg(ir->opr2));
+      dump_value(fp, ir->opr2, valNo2);
+      fprintf(fp, "\n");
+      negated = true;
+    } else {
+      assert(ir->kind == IR_ADD);
+    }
+    int valNoDst = alloc_dst_val(dst);
+    fprintf(fp, "\t%%%d = getelementptr i8, ptr ", valNoDst);
     dump_value(fp, ir->opr1, valNo1);
     fprintf(fp, ", %s ", get_llvm_type_from_vreg(ir->opr2));
-    dump_value(fp, ir->opr2, valNo2);
+    if (negated)
+      fprintf(fp, "%%%d", idxValNo);
+    else
+      dump_value(fp, ir->opr2, valNo2);
     fprintf(fp, "\n");
+    store_dst(fp, dst, valNoDst, ra);
+  } else if ((ir->opr1->flag & VRF_PTR) && (ir->opr2->flag & VRF_PTR)) {
+    const char *dst_ty = get_llvm_type_from_vreg(dst);
+    int p1 = ++tmpValNo;
+    fprintf(fp, "\t%%%d = ptrtoint ptr ", p1);
+    dump_value(fp, ir->opr1, valNo1);
+    fprintf(fp, " to %s\n", dst_ty);
+    int p2 = ++tmpValNo;
+    fprintf(fp, "\t%%%d = ptrtoint ptr ", p2);
+    dump_value(fp, ir->opr2, valNo2);
+    fprintf(fp, " to %s\n", dst_ty);
+    int valNoDst = alloc_dst_val(dst);
+    fprintf(fp, "\t%%%d = %s %s %%%d, %%%d\n", valNoDst, kOps[ir->kind], dst_ty, p1, p2);
+    store_dst(fp, dst, valNoDst, ra);
   } else {
+    int valNoDst = alloc_dst_val(dst);
     fprintf(fp, "\t%%%d = %s %s ", valNoDst, kOps[ir->kind], get_llvm_type_from_vreg(ir->dst));
     dump_value(fp, ir->opr1, valNo1);
     fprintf(fp, ", ");
     dump_value(fp, ir->opr2, valNo2);
     fprintf(fp, "\n");
-  }
-  if (dst->flag & _VRF_ALLOCATED) {
-    fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(dst), valNoDst);
-    dump_vreg(fp, dst, ra);
-    fprintf(fp, "\n");
+    store_dst(fp, dst, valNoDst, ra);
   }
 }
 
@@ -471,8 +521,16 @@ static void dir_cast(FILE *fp, IR *ir, RegAlloc *ra) {
   } else if (ir->opr1->flag & VRF_FLONUM) {
     assert(!"TODO");
   } else {
+    bool dst_ptr = (ir->dst->flag & VRF_PTR) != 0;
+    bool src_ptr = (ir->opr1->flag & VRF_PTR) != 0;
     const char *cast_opr;
-    if (ir->dst->vsize < ir->opr1->vsize) {
+    if (dst_ptr && !src_ptr) {
+      cast_opr = "inttoptr";
+    } else if (!dst_ptr && src_ptr) {
+      cast_opr = "ptrtoint";
+    } else if (dst_ptr && src_ptr) {
+      cast_opr = "bitcast";
+    } else if (ir->dst->vsize < ir->opr1->vsize) {
       cast_opr = "trunc";
     } else if (ir->dst->vsize > ir->opr1->vsize) {
       cast_opr = (ir->opr1->flag & VRF_UNSIGNED) ? "zext" : "sext";
@@ -482,22 +540,44 @@ static void dir_cast(FILE *fp, IR *ir, RegAlloc *ra) {
 
     int valNo = load_value(fp, ir->opr1, ra);
     VReg *dst = ir->dst;
-    int valNoDst = ++tmpValNo;
-    if (!(dst->flag & _VRF_ALLOCATED))
-      assert(dst->phys < 0), dst->phys = tmpValNo;
+    int valNoDst = alloc_dst_val(dst);
     fprintf(fp, "\t%%%d = %s %s ", valNoDst, cast_opr, get_llvm_type_from_vreg(ir->opr1));
     dump_value(fp, ir->opr1, valNo);
     fprintf(fp, " to %s\n", get_llvm_type_from_vreg(dst));
-    if (dst->flag & _VRF_ALLOCATED) {
-      fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(dst), valNoDst);
-      dump_vreg(fp, dst, ra);
-      fprintf(fp, "\n");
-    }
+    store_dst(fp, dst, valNoDst, ra);
   }
 }
 
 static void dir_mov(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo = load_value(fp, ir->opr1, ra);
+  bool dst_ptr = (ir->dst->flag & VRF_PTR) != 0;
+  bool src_ptr = (ir->opr1->flag & VRF_PTR) != 0;
+  if (dst_ptr != src_ptr) {
+    if (ir->opr1->flag & VRF_CONST) {
+      fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->dst));
+      if (dst_ptr) {
+        if (ir->opr1->fixnum == 0)
+          fprintf(fp, "null");
+        else
+          fprintf(fp, "inttoptr (i64 %" PRId64 " to ptr)", ir->opr1->fixnum);
+      } else {
+        fprintf(fp, "%" PRId64, ir->opr1->fixnum);
+      }
+      fprintf(fp, ", ptr ");
+      dump_vreg(fp, ir->dst, ra);
+      fprintf(fp, "\n");
+      return;
+    }
+    int convVal = ++tmpValNo;
+    fprintf(fp, "\t%%%d = %s %s ", convVal, dst_ptr ? "inttoptr" : "ptrtoint",
+            get_llvm_type_from_vreg(ir->opr1));
+    dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, " to %s\n", get_llvm_type_from_vreg(ir->dst));
+    fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(ir->dst), convVal);
+    dump_vreg(fp, ir->dst, ra);
+    fprintf(fp, "\n");
+    return;
+  }
   fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
   dump_value(fp, ir->opr1, valNo);
   fprintf(fp, ", ptr ");
