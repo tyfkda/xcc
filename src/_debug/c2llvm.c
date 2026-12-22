@@ -63,6 +63,22 @@ static const char *get_llvm_struct_abi_type(const Type *type) {
 #endif
 }
 
+static bool has_sret(const Type *rettype) {
+  return rettype->kind == TY_STRUCT && !is_small_struct(rettype) && type_size(rettype) > 0;
+}
+
+static const char *get_llvm_ret_type(const Type *rettype) {
+  if (rettype->kind == TY_STRUCT) {
+    size_t size = type_size(rettype);
+    if (size == 0 || !is_small_struct(rettype))
+      return "void";
+    return size <= 8 ? "i64" : "[2 x i64]";
+  }
+  return get_llvm_type(rettype);
+}
+
+static const Type *cur_func_rettype;
+
 char *get_llvm_type_from_vreg(const VReg *vreg) {
   if (vreg->flag & VRF_PTR)
     return "ptr";
@@ -651,6 +667,26 @@ static void dir_result(FILE *fp, IR *ir, RegAlloc *ra) {
   if (ir->opr1 == NULL)  // No effect: suppress output.
     return;
 
+  if (ir->dst == NULL && cur_func_rettype != NULL && cur_func_rettype->kind == TY_STRUCT) {
+    if (has_sret(cur_func_rettype) || type_size(cur_func_rettype) == 0)
+      return;  // Already copied into sret pointer (or empty struct).
+
+    int valNo = load_value(fp, ir->opr1, ra);
+    int offset = ir->result.index * 8;
+    if (offset > 0) {
+      int ptrVal = ++tmpValNo;
+      fprintf(fp, "\t%%%d = getelementptr i8, ptr %%..retval, i64 %d\n", ptrVal, offset);
+      fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
+      dump_value(fp, ir->opr1, valNo);
+      fprintf(fp, ", ptr %%%d\n", ptrVal);
+    } else {
+      fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
+      dump_value(fp, ir->opr1, valNo);
+      fprintf(fp, ", ptr %%..retval\n");
+    }
+    return;
+  }
+
   int valNo = load_value(fp, ir->opr1, ra);
 
   if (ir->dst != NULL) {
@@ -767,9 +803,20 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
     }
   }
 
+  FrameInfo *sret_fi = ir->call->ret_struct_frameinfo;
+  FrameInfo *small_ret_fi = ir->call->small_struct_result_frameinfo;
+  const char *small_ret_ty = NULL;
+  if (small_ret_fi != NULL)
+    small_ret_ty = small_ret_fi->size <= 8 ? "i64" : "[2 x i64]";
+
   int valNoDst = -1;
   VReg *dst = ir->dst;
-  if (dst != NULL) {
+  if (sret_fi != NULL) {
+    fprintf(fp, "\tcall void ");
+  } else if (small_ret_fi != NULL) {
+    valNoDst = ++tmpValNo;
+    fprintf(fp, "\t%%%d = call %s ", valNoDst, small_ret_ty);
+  } else if (dst != NULL) {
     valNoDst = alloc_dst_val(dst);
     fprintf(fp, "\t%%%d = call %s ", valNoDst, get_llvm_type_from_vreg(dst));
   } else {
@@ -778,6 +825,10 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   if (ir->call->vaarg_start >= 0) {
     fprintf(fp, "(");
     int emitted = 0;
+    if (sret_fi != NULL) {
+      fprintf(fp, "ptr");
+      ++emitted;
+    }
     int n = ir->call->vaarg_start;
     for (int i = 0; i < n; ++i) {
       if (argAbiTypes[i] == NULL)
@@ -796,6 +847,13 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   }
 
   int emitted = 0;
+  if (sret_fi != NULL) {
+    VarInfo *ret_vi = sret_fi->varinfo;
+    assert(ret_vi != NULL);
+    fprintf(fp, "ptr sret([%zu x i8]) align %zu %%V%.*s",
+            sret_fi->size, align_size(ret_vi->type), NAMES(ret_vi->ident->ident));
+    ++emitted;
+  }
   for (int i = 0; i < total; ++i) {
     if (argAbiTypes[i] == NULL)
       continue;
@@ -809,8 +867,25 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   }
   fprintf(fp, ")\n");
 
-  if (dst != NULL)
+  if (sret_fi != NULL) {
+    if (dst != NULL) {
+      VarInfo *ret_vi = sret_fi->varinfo;
+      int ptrVal = alloc_dst_val(dst);
+      fprintf(fp, "\t%%%d = getelementptr i8, ptr %%V%.*s\n", ptrVal, NAMES(ret_vi->ident->ident));
+      store_dst(fp, dst, ptrVal, ra);
+    }
+  } else if (small_ret_fi != NULL) {
+    VarInfo *ret_vi = small_ret_fi->varinfo;
+    assert(ret_vi != NULL);
+    fprintf(fp, "\tstore %s %%%d, ptr %%V%.*s\n", small_ret_ty, valNoDst, NAMES(ret_vi->ident->ident));
+    if (dst != NULL) {
+      int ptrVal = alloc_dst_val(dst);
+      fprintf(fp, "\t%%%d = getelementptr i8, ptr %%V%.*s\n", ptrVal, NAMES(ret_vi->ident->ident));
+      store_dst(fp, dst, ptrVal, ra);
+    }
+  } else if (dst != NULL) {
     store_dst(fp, dst, valNoDst, ra);
+  }
 }
 
 static void dir_keep(FILE *fp, IR *ir, RegAlloc *ra) {
@@ -910,6 +985,13 @@ static void (*kIrTable[])(FILE *fp, IR *ir, RegAlloc *ra) = {
 
 static void dump_func_param(FILE *fp, const Type *functype, bool is_def) {
   int emitted = 0;
+  const Type *rettype = functype->func.ret;
+  if (has_sret(rettype)) {
+    fprintf(fp, "ptr sret([%zu x i8]) align %zu", type_size(rettype), align_size(rettype));
+    if (is_def)
+      fprintf(fp, " %%.param..._RETBUFPTR");
+    ++emitted;
+  }
   if (functype->func.param_vars != NULL) {
     for (int i = 0; i < functype->func.param_vars->len; ++i) {
       VarInfo *varinfo = functype->func.param_vars->data[i];
@@ -984,12 +1066,20 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
 
   const Type *functype = func->type;
   const Type *rettype = functype->func.ret;
-  fprintf(fp, "define %s @%.*s(", get_llvm_type(rettype), NAMES(func->ident->ident));
+  cur_func_rettype = rettype;
+  const char *ret_ty_str = get_llvm_ret_type(rettype);
+  fprintf(fp, "define %s @%.*s(", ret_ty_str, NAMES(func->ident->ident));
   dump_func_param(fp, functype, true);
   fprintf(fp, ") {\n");
 
-  if (rettype->kind != TY_VOID) {
-    fprintf(fp, "\t%%..retval = alloca %s\n", get_llvm_type(rettype));
+  if (rettype->kind == TY_STRUCT) {
+    if (is_small_struct(rettype) && type_size(rettype) > 0) {
+      size_t buf_size = type_size(rettype) <= 8 ? 8 : 16;
+      fprintf(fp, "\t%%..retval = alloca [%zu x i8], align 8\n", buf_size);
+      fprintf(fp, "\tstore %s zeroinitializer, ptr %%..retval\n", ret_ty_str);
+    }
+  } else if (rettype->kind != TY_VOID) {
+    fprintf(fp, "\t%%..retval = alloca %s\n", ret_ty_str);
   }
 
   RegAlloc *ra = fnbe->ra;
@@ -1180,13 +1270,12 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
 
     if (i == bbcon->len - 1) {
       assert(bb->irs->len == 0);
-      if (rettype->kind == TY_VOID) {
+      if (strcmp(ret_ty_str, "void") == 0) {
         fprintf(fp, "\tret void\n");
       } else {
         int retValNo = ++tmpValNo;
-        const char *ret_ty = get_llvm_type(rettype);
-        fprintf(fp, "\t%%%d = load %s, ptr %%..retval\n", retValNo, ret_ty);
-        fprintf(fp, "\tret %s %%%d\n", ret_ty, retValNo);
+        fprintf(fp, "\t%%%d = load %s, ptr %%..retval\n", retValNo, ret_ty_str);
+        fprintf(fp, "\tret %s %%%d\n", ret_ty_str, retValNo);
       }
       break;
     }
@@ -1265,7 +1354,7 @@ static void dump_vars(FILE *fp) {
           continue;
         const Type *functype = varinfo->type;
         assert(functype->kind == TY_FUNC);
-        fprintf(fp, "declare %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(name));
+        fprintf(fp, "declare %s @%.*s(", get_llvm_ret_type(functype->func.ret), NAMES(name));
         dump_func_param(fp, functype, false);
         fprintf(fp, ")\n");
       }
