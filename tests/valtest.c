@@ -363,6 +363,14 @@ TEST(all) {
     EXPECT_TRUE(u32 == -1);  // Literal is automatically casted to unsigned.
     uint32_t u64 = -1;
     EXPECT_TRUE(u64 == -1);
+
+    volatile uint32_t a = 0x12345678u, b = 0x9abcdef1u;
+    uint32_t r = a * b;
+    volatile uint32_t m = r;
+    int eq = 0;
+    if (r == m)
+      eq = 1;
+    EXPECT("u32 mul branch eq", 1, eq);
   }
   EXPECT("condition is true", true, (x = 3, (x != 0) == true));
   EXPECT("condition is not true", false, (x = 4, (x > 0) != true));

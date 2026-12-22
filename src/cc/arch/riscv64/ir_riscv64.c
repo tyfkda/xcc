@@ -294,8 +294,7 @@ static void ei_load(IR *ir) {
       else    LH(dst, src);
       break;
     case 2:
-      if (u)  LWU(dst, src);
-      else    LW(dst, src);
+      LW(dst, src);
       break;
     case 3:
       LD(dst, src);
@@ -346,7 +345,7 @@ static void ei_add(IR *ir) {
   } else {
     assert(!(ir->opr1->flag & VRF_CONST));
     const char *dst = kReg64s[ir->dst->phys];
-    if (ir->dst->vsize <= 2) {
+    if (ir->dst->vsize <= VRegSize4) {
       if (ir->opr2->flag & VRF_CONST) {
         ADDIW(dst, kReg64s[ir->opr1->phys], IM(ir->opr2->fixnum));
       } else {
@@ -377,7 +376,7 @@ static void ei_sub(IR *ir) {
   } else {
     assert(!(ir->opr1->flag & VRF_CONST));
     const char *dst = kReg64s[ir->dst->phys];
-    if (ir->dst->vsize <= 2) {
+    if (ir->dst->vsize <= VRegSize4) {
       if (ir->opr2->flag & VRF_CONST) {
         ADDIW(dst, kReg64s[ir->opr1->phys], IM(-ir->opr2->fixnum));
       } else {
@@ -407,10 +406,11 @@ static void ei_mul(IR *ir) {
     }
   } else {
     assert(!(ir->opr1->flag & VRF_CONST) && !(ir->opr2->flag & VRF_CONST));
-    if (ir->dst->vsize <= 2 && !(ir->opr1->flag & VRF_UNSIGNED)) {
-      MULW(kReg64s[ir->dst->phys], kReg64s[ir->opr1->phys], kReg64s[ir->opr2->phys]);
+    const char *dst = kReg64s[ir->dst->phys];
+    if (ir->dst->vsize <= VRegSize4) {
+      MULW(dst, kReg64s[ir->opr1->phys], kReg64s[ir->opr2->phys]);
     } else {
-      MUL(kReg64s[ir->dst->phys], kReg64s[ir->opr1->phys], kReg64s[ir->opr2->phys]);
+      MUL(dst, kReg64s[ir->opr1->phys], kReg64s[ir->opr2->phys]);
     }
   }
 }
@@ -549,7 +549,10 @@ static void ei_neg(IR *ir) {
     case SZ_DOUBLE:  FNEG_D(kFReg64s[ir->dst->phys], kFReg64s[ir->opr1->phys]); break;
     }
   } else {
-    NEG(kReg64s[ir->dst->phys], kReg64s[ir->opr1->phys]);
+    const char *dst = kReg64s[ir->dst->phys];
+    NEG(dst, kReg64s[ir->opr1->phys]);
+    if (ir->dst->vsize <= VRegSize4)
+      SEXT_W(dst, dst);
   }
 }
 
@@ -642,11 +645,13 @@ static void ei_cast(IR *ir) {
     //     8s    |   \\  | sextb | sextb | sextb | sextb | sextb | sextb | sextb |
     //     u8    | zextb |   \\  | zextb | zextb | zextb | zextb | zextb | zextb |
     //    s16    | ----- | ----- |   \\  | sexth | sexth | sexth | sexth | sexth |
-    //    u16    | zextb | ----- | zexth |   \\  | zexth | zexth | zexth | zexth |
-    //    s32    | ----- | ----- | ----- | ----- |   \\  | sextw | sextw | sextw |
-    //    u32    | ----- | ----- | ----- | ----- | zextw |   \\  | zextw | zextw |
-    //    s64    | sextb | zextb | sexth | zexth | sextw | zextw |   \\  | ----- |
-    //    u64    | sextb | zextb | sexth | zexth | sextw | zextw | ----- |   \\  |
+    //    u16    | zexth | ----- | zexth |   \\  | zexth | zexth | zexth | zexth |
+    //    s32    | ----- | ----- | ----- | ----- |   \\  | ----- | sextw | sextw |
+    //    u32    | ----- | ----- | ----- | ----- | ----- |   \\  | sextw | sextw |
+    //    s64    | ----- | ----- | ----- | ----- | ----- | zextw |   \\  | ----- |
+    //    u64    | ----- | ----- | ----- | ----- | ----- | zextw | ----- |   \\  |
+    // Note: 32-bit values (both s32 and u32) are kept sign-extended to 64-bit,
+    // matching RV64 *w instructions and the RISC-V LP64 psABI.
 
     int pows = ir->opr1->vsize;
     int powd = ir->dst->vsize;
@@ -654,26 +659,34 @@ static void ei_cast(IR *ir) {
     assert(0 <= powd && powd < 4);
     bool du = ir->dst->flag & VRF_UNSIGNED, su = ir->opr1->flag & VRF_UNSIGNED;
     const char *dst = kReg64s[ir->dst->phys], *src = kReg64s[ir->opr1->phys];
-    if ((powd == pows && (du == su || powd == VRegSize8)) ||
-        (powd < VRegSize4 && (powd > pows && (!du || su))) ||
-        (powd > VRegSize4 && (pows >= VRegSize8 /*|| du == su*/))) {
+    if (powd == VRegSize8) {
+      if (pows == VRegSize4 && su) {
+        ZEXT_W(dst, src);
+      } else if (ir->dst->phys != ir->opr1->phys) {
+        MV(dst, src);
+      }
+    } else if (powd == VRegSize4) {
+      if (pows == VRegSize8) {
+        SEXT_W(dst, src);
+      } else if (ir->dst->phys != ir->opr1->phys) {
+        MV(dst, src);
+      }
+    } else if ((powd == pows && du == su) ||
+               (powd > pows && (!du || su))) {
       if (ir->dst->phys != ir->opr1->phys) {
         MV(dst, src);
       }
     } else {
-      int pow = powd <= VRegSize4 ? powd : pows;
-      if (powd <= VRegSize4 ? du : su) {
-        switch (pow) {
+      if (du) {
+        switch (powd) {
         case 0:  ZEXT_B(dst, src); break;
         case 1:  ZEXT_H(dst, src); break;
-        case 2:  ZEXT_W(dst, src); break;
         default: assert(false); break;
         }
       } else {
-        switch (pow) {
+        switch (powd) {
         case 0:  SEXT_B(dst, src); break;
         case 1:  SEXT_H(dst, src); break;
-        case 2:  SEXT_W(dst, src); break;
         default: assert(false); break;
         }
       }
@@ -696,7 +709,8 @@ static void emit_mov(int dstphys, VReg *opr1) {
   } else {
     const char *dst = kReg64s[dstphys];
     if (opr1->flag & VRF_CONST) {
-      LI(dst, IM(opr1->fixnum));
+      int64_t val = opr1->vsize == VRegSize4 ? (int32_t)opr1->fixnum : opr1->fixnum;
+      LI(dst, IM(val));
     } else {
       if (opr1->phys != dstphys) {
         MV(dst, kReg64s[opr1->phys]);
@@ -937,10 +951,12 @@ static void ei_pusharg(IR *ir) {
   } else {
     // Assume parameter registers are arranged from index 0.
     const char *dst = kReg64s[ir->pusharg.index];
-    if (ir->opr1->flag & VRF_CONST)
-      LI(dst, IM(ir->opr1->fixnum));
-    else if (ir->pusharg.index != ir->opr1->phys)
+    if (ir->opr1->flag & VRF_CONST) {
+      int64_t val = ir->opr1->vsize == VRegSize4 ? (int32_t)ir->opr1->fixnum : ir->opr1->fixnum;
+      LI(dst, IM(val));
+    } else if (ir->pusharg.index != ir->opr1->phys) {
       MV(dst, kReg64s[ir->opr1->phys]);
+    }
   }
 }
 
