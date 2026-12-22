@@ -125,7 +125,7 @@
 #define __NR_dup     23
 #define __NR_getpid  172
 #define __NR_getppid 173
-//#define __NR_clone    220
+#define __NR_clone    220
 #define __NR_clone3    435
 #define __NR_execve  221
 #define __NR_exit    93
@@ -173,6 +173,7 @@
 #define __NR_kill      129
 #define __NR_brk       214
 #define __NR_pipe2    59
+#define __NR_clone     220
 #define __NR_clone3    435
 #define __NR_execve    221
 #define __NR_wait4     260

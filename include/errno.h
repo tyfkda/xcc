@@ -46,3 +46,9 @@ extern int *__errno_location(void) /*__THROW __attribute__((__const__))*/;
 #define EPIPE           32      /* Broken pipe */
 #define EDOM            33      /* Math argument out of domain of func */
 #define ERANGE          34      /* Math result not representable */
+
+#if defined(__APPLE__)
+#define ENOSYS          78      /* Function not implemented */
+#else
+#define ENOSYS          38      /* Function not implemented */
+#endif
