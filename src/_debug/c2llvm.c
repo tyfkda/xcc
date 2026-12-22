@@ -295,16 +295,30 @@ static void dump_value(FILE *fp, VReg *vreg, int valNo) {
   }
 }
 
+static int alloc_dst_val(VReg *dst) {
+  int valNoDst = ++tmpValNo;
+  if (!(dst->flag & _VRF_ALLOCATED)) {
+    assert(dst->phys < 0);
+    dst->phys = valNoDst;
+  }
+  return valNoDst;
+}
+
+static void store_dst(FILE *fp, VReg *dst, int valNoDst, RegAlloc *ra) {
+  if (dst->flag & _VRF_ALLOCATED) {
+    fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(dst), valNoDst);
+    dump_vreg(fp, dst, ra);
+    fprintf(fp, "\n");
+  }
+}
+
 static void dir_bofs(FILE *fp, IR *ir, RegAlloc *ra) {
-  UNUSED(ra);
   VarInfo *varinfo = ir->bofs.frameinfo->varinfo;
   assert(varinfo != NULL);
   assert(is_local_storage(varinfo));
 
   VReg *dst = ir->dst;
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
+  int valNoDst = alloc_dst_val(dst);
 
   VReg *vreg = varinfo->local.vreg;
   if (vreg == NULL) {
@@ -316,14 +330,12 @@ static void dir_bofs(FILE *fp, IR *ir, RegAlloc *ra) {
     fprintf(fp, ", i32 %" PRId64, ir->bofs.offset);
   }
   fprintf(fp, "\n");
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_iofs(FILE *fp, IR *ir, RegAlloc *ra) {
-  UNUSED(ra);
   VReg *dst = ir->dst;
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
+  int valNoDst = alloc_dst_val(dst);
 
   const Name *name = ir->iofs.label;
   char *label = quote_label(fmt_name(name));
@@ -332,6 +344,7 @@ static void dir_iofs(FILE *fp, IR *ir, RegAlloc *ra) {
     fprintf(fp, ", i64 %" PRId64 "\n", ir->iofs.offset);
   }
   fprintf(fp, "\n");
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_sofs(FILE *fp, IR *ir, RegAlloc *ra) {
@@ -344,12 +357,11 @@ static void dir_load(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo = load_value(fp, ir->opr1, ra);
 
   VReg *dst = ir->dst;
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
+  int valNoDst = alloc_dst_val(dst);
   fprintf(fp, "\t%%%d = load %s, ptr ", valNoDst, get_llvm_type_from_vreg(ir->dst));
   dump_value(fp, ir->opr1, valNo);
   fprintf(fp, "\n");
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_store(FILE *fp, IR *ir, RegAlloc *ra) {
@@ -575,9 +587,7 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNoDst = -1;
   VReg *dst = ir->dst;
   if (dst != NULL) {
-    valNoDst = ++tmpValNo;
-    if (!(dst->flag & _VRF_ALLOCATED))
-      assert(dst->phys < 0), dst->phys = tmpValNo;
+    valNoDst = alloc_dst_val(dst);
     fprintf(fp, "\t%%%d = call %s ", valNoDst, get_llvm_type_from_vreg(dst));
   } else {
     fprintf(fp, "\tcall void ");
@@ -608,6 +618,9 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
     dump_value(fp, arg, valNo);
   }
   fprintf(fp, ")\n");
+
+  if (dst != NULL)
+    store_dst(fp, dst, valNoDst, ra);
 
   free_vector(argValNos);
 }
@@ -708,11 +721,38 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
   BBContainer *bbcon = fnbe->bbcon;
   assert(bbcon != NULL);
 
+  tmpValNo = 0;
+
   const Type *functype = func->type;
   fprintf(fp, "define %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(func->ident->ident));
   dump_func_param(fp, functype);
   fprintf(fp, ") {\n");
 
+  RegAlloc *ra = fnbe->ra;
+
+  // Mark VRegs that are assigned multiple times or via IR_MOV as allocated (alloca).
+  int vreg_count = ra->vregs->len;
+  int *def_count = calloc_or_die(sizeof(int) * vreg_count);
+  for (int i = 0; i < bbcon->len; ++i) {
+    BB *bb = bbcon->data[i];
+    for (int j = 0; j < bb->irs->len; ++j) {
+      IR *ir = bb->irs->data[j];
+      if (ir->dst != NULL && !(ir->dst->flag & VRF_CONST)) {
+        ++def_count[ir->dst->virt];
+        if (ir->kind == IR_MOV)
+          ir->dst->flag |= _VRF_ALLOCATED;
+      }
+    }
+  }
+  for (int i = 0; i < vreg_count; ++i) {
+    VReg *vreg = ra->vregs->data[i];
+    if (vreg == NULL)
+      continue;
+    if (def_count[i] >= 2 || (vreg->flag & (VRF_PARAM | VRF_REF | VRF_VOLATILE)))
+      vreg->flag |= _VRF_ALLOCATED;
+  }
+
+  unsigned char *emitted_alloca = calloc_or_die(vreg_count);
   Vector *stack_vars = new_vector();
   for (int i = 0; i < func->scopes->len; ++i) {
     Scope *scope = func->scopes->data[i];
@@ -727,6 +767,7 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
       }
 
       vreg->flag |= _VRF_ALLOCATED;  // Mark.
+      emitted_alloca[vreg->virt] = 1;
       fprintf(fp, "\t%%V%d = alloca %s", vreg->virt + 1, get_llvm_type_from_vreg(vreg));
       fprintf(fp, "  ; (flag=%x): %.*s  : ", vreg->flag, NAMES(varinfo->ident->ident));
       print_type(fp, varinfo->type);
@@ -740,6 +781,12 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
       }
     }
   }
+  for (int i = 0; i < vreg_count; ++i) {
+    VReg *vreg = ra->vregs->data[i];
+    if (vreg == NULL || !(vreg->flag & _VRF_ALLOCATED) || emitted_alloca[i])
+      continue;
+    fprintf(fp, "\t%%V%d = alloca %s  ; (tmp)\n", vreg->virt + 1, get_llvm_type_from_vreg(vreg));
+  }
   for (int i = 0; i < stack_vars->len; ++i) {
     VarInfo *varinfo = stack_vars->data[i];
     const Type *type = varinfo->type;
@@ -752,8 +799,6 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
     print_type(fp, varinfo->type);
     fprintf(fp, ", stack-offset=%4d, storage=0x%x\n", varinfo->local.frameinfo->offset, varinfo->storage);
   }
-
-  RegAlloc *ra = fnbe->ra;
   // fprintf(fp, "VREG: #%d\n", ra->vregs->len);
   // LiveInterval **sorted_intervals = ra->sorted_intervals;
   // if (sorted_intervals != NULL) {
