@@ -224,7 +224,7 @@ static void emit_align(void *ud, int align) {
   size_t aligned = ALIGN(ctx->offset, (size_t)align);
   if (aligned > ctx->offset) {
     size_t pad = aligned - ctx->offset;
-    vec_push(ctx->types, fmt("[%zu x i8]", pad));
+    vec_push(ctx->types, strdup(fmt("[%zu x i8]", pad)));
     vec_push(ctx->vals, "zeroinitializer");
     ctx->offset = aligned;
   }
@@ -272,8 +272,8 @@ static void emit_number(void *ud, const Type *type, Expr *var, int64_t offset) {
     }
   }
 
-  vec_push(ctx->types, get_llvm_type(type));
-  vec_push(ctx->vals, (void*)output);
+  vec_push(ctx->types, strdup(get_llvm_type(type)));
+  vec_push(ctx->vals, strdup(output));
   ctx->offset += type_size(type);
 }
 
@@ -296,8 +296,8 @@ static void emit_string(void *ud, Expr *str, size_t size) {
   }
   sb_append(&sb, "\"", NULL);
   const char *escaped = sb_to_string(&sb);
-  vec_push(ctx->types, fmt("[%zu x i8]", size));
-  vec_push(ctx->vals, fmt("c%s", escaped));
+  vec_push(ctx->types, strdup(fmt("[%zu x i8]", size)));
+  vec_push(ctx->vals, strdup(fmt("c%s", escaped)));
   ctx->offset += size;
 }
 
@@ -322,7 +322,7 @@ static void emit_varinfo(FILE *fp, const VarInfo *varinfo, const Initializer *in
   }
 
   const Name *name = varinfo->ident->ident;
-  char *label = quote_label(fmt_name(name));
+  char *label = strdup(quote_label(fmt_name(name)));
   if (init != NULL && size > 0) {
     EmitInitCtx ctx = {
       .types = new_vector(),
@@ -332,7 +332,7 @@ static void emit_varinfo(FILE *fp, const VarInfo *varinfo, const Initializer *in
     construct_initial_value(type, init, &kVtable, &ctx);
     if (ctx.offset < size) {
       size_t pad = size - ctx.offset;
-      vec_push(ctx.types, fmt("[%zu x i8]", pad));
+      vec_push(ctx.types, strdup(fmt("[%zu x i8]", pad)));
       vec_push(ctx.vals, "zeroinitializer");
     }
 
