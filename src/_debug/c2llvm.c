@@ -592,15 +592,15 @@ static void dir_result(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo = load_value(fp, ir->opr1, ra);
 
   if (ir->dst != NULL) {
-    dump_vreg(fp, ir->dst, ra);
-    fprintf(fp, " = ");
-    dump_vreg(fp, ir->opr1, ra);
-    fprintf(fp, "\n");
-    fprintf(fp, "\tret");
-  } else {
-    fprintf(fp, "\tret %s ", get_llvm_type_from_vreg(ir->opr1));
+    fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
     dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, ", ptr ");
+    dump_vreg(fp, ir->dst, ra);
     fprintf(fp, "\n");
+  } else {
+    fprintf(fp, "\tstore %s ", get_llvm_type_from_vreg(ir->opr1));
+    dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, ", ptr %%..retval\n");
   }
 }
 
@@ -804,9 +804,14 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
   tmpValNo = 0;
 
   const Type *functype = func->type;
-  fprintf(fp, "define %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(func->ident->ident));
+  const Type *rettype = functype->func.ret;
+  fprintf(fp, "define %s @%.*s(", get_llvm_type(rettype), NAMES(func->ident->ident));
   dump_func_param(fp, functype);
   fprintf(fp, ") {\n");
+
+  if (rettype->kind != TY_VOID) {
+    fprintf(fp, "\t%%..retval = alloca %s\n", get_llvm_type(rettype));
+  }
 
   RegAlloc *ra = fnbe->ra;
 
@@ -937,17 +942,15 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
   for (int i = 0; i < bbcon->len; ++i) {
     BB *bb = bbcon->data[i];
     fprintf(fp, "; BB %d\n", i);
-    if (i == bbcon->len - 1) {
-      assert(bb->irs->len == 0);
-      break;
-    }
 
     bool fallthrough = false;
     if (i > 0) {
       BB *prevbb = bbcon->data[i - 1];
-      if (prevbb->irs->len > 0) {
+      if (prevbb->irs->len == 0) {
+        fallthrough = true;
+      } else {
         IR *lastir = prevbb->irs->data[prevbb->irs->len - 1];
-        if (lastir->kind != IR_JMP && lastir->kind != IR_TJMP && lastir->kind != IR_RESULT) {
+        if (lastir->kind != IR_JMP && lastir->kind != IR_TJMP) {
           fallthrough = true;
         }
       }
@@ -969,6 +972,19 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
     if (bb->out_regs->len > 0)
       dump_vregs(fp, " out", bb->out_regs, false);
     fprintf(fp, "\n");
+
+    if (i == bbcon->len - 1) {
+      assert(bb->irs->len == 0);
+      if (rettype->kind == TY_VOID) {
+        fprintf(fp, "\tret void\n");
+      } else {
+        int retValNo = ++tmpValNo;
+        const char *ret_ty = get_llvm_type(rettype);
+        fprintf(fp, "\t%%%d = load %s, ptr %%..retval\n", retValNo, ret_ty);
+        fprintf(fp, "\tret %s %%%d\n", ret_ty, retValNo);
+      }
+      break;
+    }
 
     // if (bb->phis != NULL) {
     //   for (int j = 0; j < bb->phis->len; ++j) {
