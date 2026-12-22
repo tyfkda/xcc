@@ -173,12 +173,9 @@ static const char *escape_hex(int c) {
 
 static const char *escape(int c) {
   switch (c) {
-  case '\0': return "\\00";  // "\nnn": Octal, atmost 3 digits in assembler.
-  // case '\n': return "\\n";
-  // case '\r': return "\\r";
-  // case '\t': return "\\t";
-  case '"': return "\\\"";
-  case '\\': return "\\\\";
+  case '\0': return "\\00";
+  case '"': return "\\22";
+  case '\\': return "\\5c";
   default:
     if (c < 0x20 || c >= 0x7f)
       return escape_hex(c);
@@ -214,15 +211,47 @@ static void escape_string_for_llvm(const char *str, size_t size, StringBuffer *s
   }
 }
 
+typedef struct {
+  Vector *types;
+  Vector *vals;
+  size_t offset;
+} EmitInitCtx;
+
 static void emit_align(void *ud, int align) {
-  UNUSED(ud);
-  UNUSED(align);
+  EmitInitCtx *ctx = ud;
+  if (align <= 1)
+    return;
+  size_t aligned = ALIGN(ctx->offset, (size_t)align);
+  if (aligned > ctx->offset) {
+    size_t pad = aligned - ctx->offset;
+    vec_push(ctx->types, fmt("[%zu x i8]", pad));
+    vec_push(ctx->vals, "zeroinitializer");
+    ctx->offset = aligned;
+  }
 }
+
 static void emit_number(void *ud, const Type *type, Expr *var, int64_t offset) {
-  FILE *fp = ud;
+  EmitInitCtx *ctx = ud;
   const char *output;
   if (var == NULL) {
-    output = is_flonum(type) ? hexnum(offset) : num(offset);
+    if (type->kind == TY_PTR) {
+      if (offset == 0)
+        output = "null";
+      else
+        output = fmt("inttoptr (i64 %" PRId64 " to ptr)", offset);
+    } else if (is_flonum(type)) {
+      if (type_size(type) == 4) {
+        union { uint32_t u; float f; } uf;
+        uf.u = (uint32_t)offset;
+        union { double d; uint64_t u; } ud2;
+        ud2.d = (double)uf.f;
+        output = fmt("0x%016" PRIx64, ud2.u);
+      } else {
+        output = fmt("0x%016" PRIx64, (uint64_t)offset);
+      }
+    } else {
+      output = num(offset);
+    }
   } else {
     const Name *name = var->var.name;
     Scope *scope;
@@ -237,23 +266,19 @@ static void emit_number(void *ud, const Type *type, Expr *var, int64_t offset) {
     char *label = fmt_name(name);
     label = quote_label(label);
     if (offset == 0) {
-      output = label;
+      output = fmt("@%s", label);
     } else {
-      output = fmt("%s + %" PRId64, label, offset);
+      output = fmt("getelementptr (i8, ptr @%s, i64 %" PRId64 ")", label, offset);
     }
   }
 
-  // switch (type_size(type)) {
-  // case 1: _BYTE(output); break;
-  // case 2: _SHORT(output); break;
-  // case 4: _LONG(output); break;
-  // case 8: _QUAD(output); break;
-  // default: assert(false); break;
-  // }
-  fprintf(fp, "%s %s", get_llvm_type(type), output);
+  vec_push(ctx->types, get_llvm_type(type));
+  vec_push(ctx->vals, (void*)output);
+  ctx->offset += type_size(type);
 }
+
 static void emit_string(void *ud, Expr *str, size_t size) {
-  FILE *fp = ud;
+  EmitInitCtx *ctx = ud;
   assert(str->kind == EX_STR);
   size_t csize = type_size(str->type->pa.ptrof);
   size_t src_size = str->str.len * csize;
@@ -271,7 +296,9 @@ static void emit_string(void *ud, Expr *str, size_t size) {
   }
   sb_append(&sb, "\"", NULL);
   const char *escaped = sb_to_string(&sb);
-  fprintf(fp, "[%zu x i8] c%s", size, escaped);
+  vec_push(ctx->types, fmt("[%zu x i8]", size));
+  vec_push(ctx->vals, fmt("c%s", escaped));
+  ctx->offset += size;
 }
 
 static void emit_varinfo(FILE *fp, const VarInfo *varinfo, const Initializer *init) {
@@ -283,6 +310,7 @@ static void emit_varinfo(FILE *fp, const VarInfo *varinfo, const Initializer *in
 
   const Type *type = varinfo->type;
   size_t size = type_size(type);
+  size_t align = align_size(type);
   const char *internal = "";
   if (varinfo->storage & VS_STATIC) {  // global
     internal = " internal";
@@ -296,12 +324,41 @@ static void emit_varinfo(FILE *fp, const VarInfo *varinfo, const Initializer *in
   const Name *name = varinfo->ident->ident;
   char *label = quote_label(fmt_name(name));
   if (init != NULL && size > 0) {
+    EmitInitCtx ctx = {
+      .types = new_vector(),
+      .vals = new_vector(),
+      .offset = 0,
+    };
+    construct_initial_value(type, init, &kVtable, &ctx);
+    if (ctx.offset < size) {
+      size_t pad = size - ctx.offset;
+      vec_push(ctx.types, fmt("[%zu x i8]", pad));
+      vec_push(ctx.vals, "zeroinitializer");
+    }
+
     fprintf(fp, "@%s =%s %s ", label, internal, constant);
-    construct_initial_value(type, init, &kVtable, fp);
+    if (ctx.types->len == 1) {
+      fprintf(fp, "%s %s", (const char*)ctx.types->data[0], (const char*)ctx.vals->data[0]);
+    } else {
+      fprintf(fp, "<{ ");
+      for (int i = 0; i < ctx.types->len; ++i) {
+        if (i != 0)
+          fprintf(fp, ", ");
+        fprintf(fp, "%s", (const char*)ctx.types->data[i]);
+      }
+      fprintf(fp, " }> <{ ");
+      for (int i = 0; i < ctx.types->len; ++i) {
+        if (i != 0)
+          fprintf(fp, ", ");
+        fprintf(fp, "%s %s", (const char*)ctx.types->data[i], (const char*)ctx.vals->data[i]);
+      }
+      fprintf(fp, " }>");
+    }
+    if (align > 1)
+      fprintf(fp, ", align %zu", align);
     fprintf(fp, "\n");
   } else {
     size = MAX(size, 1);
-    size_t align = align_size(type);
     fprintf(fp, "@%s =%s %s ", label, internal, constant);
     fprintf(fp, "[%zu x i8] zeroinitializer, align %zu\n", size, align);
   }
@@ -1361,7 +1418,15 @@ static void dump_vars(FILE *fp) {
       continue;
     }
 
-    if ((storage & (VS_EXTERN | VS_ENUM_MEMBER)) ||
+    if (storage & VS_EXTERN) {
+      if (storage & VS_USED) {
+        const Name *name = varinfo->ident->ident;
+        char *label = quote_label(fmt_name(name));
+        fprintf(fp, "@%s = external global i8\n", label);
+      }
+      continue;
+    }
+    if ((storage & VS_ENUM_MEMBER) ||
         (storage & (VS_STATIC | VS_USED)) == VS_STATIC)  // Static variable but not used.
       continue;
     emit_varinfo(fp, varinfo, varinfo->global.init);
