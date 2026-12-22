@@ -452,6 +452,7 @@ static int insert_load_store_spilled_irs(RegAlloc *ra, BBContainer *bbcon) {
 
     [IR_JMP]     = D12, [IR_TJMP]    = D12, [IR_PUSHARG] = D12, [IR_CALL]    = D12,
     [IR_SUBSP]   = D12, [IR_KEEP]    = D12, [IR_ASM]     = D12,
+    [IR_VA_START]= D12, [IR_VA_END]  = D12, [IR_VA_COPY] = D12, [IR_VA_ARG]  = D12,
 
     [IR_BOFS]    = D__, [IR_IOFS]    = D__, [IR_SOFS]    = D__,
 

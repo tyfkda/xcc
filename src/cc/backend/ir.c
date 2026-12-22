@@ -370,6 +370,32 @@ void new_ir_asm(Vector *templates, VReg *dst, Vector *registers) {
   ir->dst = dst;
 }
 
+IR *new_ir_va_start(VReg *ap) {
+  IR *ir = new_ir(IR_VA_START);
+  ir->opr1 = ap;
+  return ir;
+}
+
+IR *new_ir_va_end(VReg *ap) {
+  IR *ir = new_ir(IR_VA_END);
+  ir->opr1 = ap;
+  return ir;
+}
+
+IR *new_ir_va_copy(VReg *dst, VReg *src) {
+  IR *ir = new_ir(IR_VA_COPY);
+  ir->opr1 = dst;
+  ir->opr2 = src;
+  return ir;
+}
+
+IR *new_ir_va_arg(VReg *ap, enum VRegSize vsize, int vflag) {
+  IR *ir = new_ir(IR_VA_ARG);
+  ir->opr1 = ap;
+  ir->dst = reg_alloc_spawn(curra, vsize, vflag);
+  return ir;
+}
+
 IR *new_ir_load_spilled(VReg *vreg, VReg *src) {
   IR *ir = new_ir(IR_LOAD_S);
   ir->dst = vreg;

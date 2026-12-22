@@ -108,6 +108,11 @@ enum IrKind {
   IR_SUBSP,   // RSP -= value
   IR_KEEP,    // To keep live vregs.
   IR_ASM,     // assembler code
+
+  IR_VA_START, // va_start(opr1)
+  IR_VA_END,   // va_end(opr1)
+  IR_VA_COPY,  // va_copy(opr1, opr2)
+  IR_VA_ARG,   // dst = va_arg(opr1)
 };
 
 // ConditionKind occupies lower bits and bitOR-ed with COND_UNSIGNED or COND_FLONUM.
@@ -226,6 +231,10 @@ void new_ir_subsp(VReg *value, VReg *dst);
 IR *new_ir_cast(VReg *vreg, enum VRegSize dstsize, int vflag);
 IR *new_ir_keep(VReg *dst, VReg *opr1, VReg *opr2);
 void new_ir_asm(Vector *templates, VReg *dst, Vector *registers);
+IR *new_ir_va_start(VReg *ap);
+IR *new_ir_va_end(VReg *ap);
+IR *new_ir_va_copy(VReg *dst, VReg *src);
+IR *new_ir_va_arg(VReg *ap, enum VRegSize vsize, int vflag);
 
 IR *new_ir_load_spilled(VReg *vreg, VReg *src);
 IR *new_ir_store_spilled(VReg *dst, VReg *vreg);

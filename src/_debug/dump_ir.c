@@ -95,6 +95,7 @@ static void dump_ir(FILE *fp, IR *ir, RegAlloc *ra) {
     "ADD", "SUB", "MUL", "DIV", "MOD", "BITAND", "BITOR", "BITXOR", "LSHIFT", "RSHIFT", "COND",
     "NEG", "BITNOT", "CAST", "MOV", "RESULT",
     "JMP", "TJMP", "PUSHARG", "CALL", "SUBSP", "KEEP", "ASM",
+    "VA_START", "VA_END", "VA_COPY", "VA_ARG",
   };
   static char *kCond[] = {NULL, "MP", "EQ", "NE", "LT", "LE", "GE", "GT", NULL, "MP", "EQ", "NE", "ULT", "ULE", "UGE", "UGT"};
   static char *kCond2[] = {NULL, "MP", "==", "!=", "<", "<=", ">=", ">", NULL, "MP", "==", "!=", "<", "<=", ">=", ">"};
@@ -112,7 +113,7 @@ static void dump_ir(FILE *fp, IR *ir, RegAlloc *ra) {
       return;
     // Fallthrough
   default:
-    assert(0 <= ir->kind && ir->kind <= IR_ASM);
+    assert(0 <= ir->kind && ir->kind <= IR_VA_ARG);
     fprintf(fp, "%s\t", kOps[ir->kind]);
     break;
   }
@@ -169,6 +170,23 @@ static void dump_ir(FILE *fp, IR *ir, RegAlloc *ra) {
         dump_vreg(fp, ir->opr2, ra);
       }
     }
+    fprintf(fp, "\n");
+    break;
+  case IR_VA_START:
+  case IR_VA_END:
+    dump_vreg(fp, ir->opr1, ra);
+    fprintf(fp, "\n");
+    break;
+  case IR_VA_COPY:
+    dump_vreg(fp, ir->opr1, ra);
+    fprintf(fp, ", ");
+    dump_vreg(fp, ir->opr2, ra);
+    fprintf(fp, "\n");
+    break;
+  case IR_VA_ARG:
+    dump_vreg(fp, ir->dst, ra);
+    fprintf(fp, " = ");
+    dump_vreg(fp, ir->opr1, ra);
     fprintf(fp, "\n");
     break;
   case IR_ASM:

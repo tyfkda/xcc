@@ -4,6 +4,28 @@
 
 #include_next <stdarg.h>
 
+#elif defined(__LLVM)
+
+#if (defined(__APPLE__) && defined(__aarch64__)) || defined(__riscv)
+typedef char *__builtin_va_list;
+#else
+struct __va_elem {
+  unsigned int gp_offset;
+  unsigned int fp_offset;
+  void *overflow_arg_area;
+  void *reg_save_area;
+};
+typedef struct __va_elem __builtin_va_list[1];
+#endif
+
+typedef __builtin_va_list __gnuc_va_list;
+typedef __gnuc_va_list va_list;
+
+#define va_start(ap,p)    __builtin_va_start(ap,p)
+#define va_end(ap)        __builtin_va_end(ap)
+#define va_arg(ap,ty)     __builtin_va_arg(ap,ty)
+#define va_copy(dst,src)  __builtin_va_copy(dst,src)
+
 #elif defined(__wasm)
 
 typedef __builtin_va_list __gnuc_va_list;
