@@ -25,6 +25,9 @@ ifeq ("$(ARCHTYPE)", "")
   ifeq ("$(ARCH)", "aarch64")
     ARCHTYPE:=aarch64
   endif
+  ifeq ("$(ARCH)", "riscv64")
+    ARCHTYPE:=riscv64
+  endif
 endif
 ARCHTYPE_UPPER:=$(shell echo "$(ARCHTYPE)" | tr \'[a-z]\' \'[A-Z]\')
 
@@ -167,6 +170,15 @@ test-riscv64:	cross-compile-riscv64
 .PHONY: cross-compile-riscv64
 cross-compile-riscv64:
 	$(MAKE) ARCHTYPE=riscv64 PLATFORM=posix HOST_CC_PREFIX=$(shell ./tool/find-riscv-toolchain)-
+
+# Run test using Docker.
+.PHONY: test-x64-docker test-aarch64-docker test-riscv64-docker
+test-x64-docker:
+	./tool/docker-linux x64 bash -c 'make clean && make -j$$(nproc) && make test'
+test-aarch64-docker:
+	./tool/docker-linux aarch64 bash -c 'make clean && make -j$$(nproc) && make test'
+test-riscv64-docker:
+	./tool/docker-linux riscv64 bash -c 'make clean && make -j$$(nproc) && make test'
 
 # Test SSA.
 .PHONY: test-ssa

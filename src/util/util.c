@@ -12,8 +12,8 @@
 #include "../version.h"
 #include "table.h"
 
-#if defined(__riscv) && !defined(__XCC)
-// RISC-V toolchain doesn't have `getline`, but `__getline`.
+#if defined(__riscv) && !defined(__XCC) && !defined(__linux__)
+// RISC-V newlib toolchain doesn't have `getline`, but `__getline`.
 static inline ssize_t getline(char **lineptr, size_t *n, FILE *stream) {
   return __getline(lineptr, n, stream);
 }

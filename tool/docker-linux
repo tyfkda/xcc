@@ -1,0 +1,80 @@
+#!/bin/bash
+
+set -e
+
+if [ $# -lt 1 ]; then
+  echo "Usage: $0 <x64|aarch64|riscv64> [command...]" >&2
+  exit 1
+fi
+
+ARCH="$1"
+shift
+
+EXTRA_ENV=()
+case "$ARCH" in
+  x64|x86_64|amd64)
+    PLATFORM="linux/amd64"
+    BINFMT="amd64"
+    QEMU_ARCH="x86_64"
+    IMAGE="xcc-linux-x64"
+    ;;
+  aarch64|arm64)
+    PLATFORM="linux/arm64"
+    BINFMT="arm64"
+    QEMU_ARCH="aarch64"
+    IMAGE="xcc-linux-aarch64"
+    ;;
+  riscv64)
+    PLATFORM="linux/riscv64"
+    BINFMT="riscv64"
+    QEMU_ARCH="riscv64"
+    IMAGE="xcc-linux-riscv64"
+    EXTRA_ENV=(-e QEMU_CPU=rv64,zbb=true)
+    ;;
+  *)
+    echo "Unsupported architecture: $ARCH (expected: x64, aarch64, riscv64)" >&2
+    exit 1
+    ;;
+esac
+
+build_image() {
+  docker build --platform "$PLATFORM" -t "$IMAGE" - << 'EOF'
+FROM ubuntu:24.04
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential && \
+    rm -rf /var/lib/apt/lists/*
+EOF
+}
+
+refresh_binfmt() {
+  docker run --privileged --rm tonistiigi/binfmt --uninstall "qemu-$QEMU_ARCH" >/dev/null 2>&1 || true
+  docker run --privileged --rm tonistiigi/binfmt --install "$BINFMT"
+}
+
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  if ! build_image; then
+    refresh_binfmt
+    build_image
+  fi
+fi
+
+# Refresh binfmt only when target execution fails (e.g., missing binfmt on Linux or stale QEMU after Docker restart).
+if ! docker run --rm --platform "$PLATFORM" "${EXTRA_ENV[@]}" "$IMAGE" true >/dev/null 2>&1; then
+  refresh_binfmt
+fi
+
+if [ $# -eq 0 ]; then
+  set -- bash
+fi
+
+TTY_FLAG=""
+if [ -t 0 ] && [ -t 1 ]; then
+  TTY_FLAG="-it"
+fi
+
+exec docker run --rm $TTY_FLAG --platform "$PLATFORM" \
+  -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  "${EXTRA_ENV[@]}" \
+  -v "$(pwd)":/work -w /work \
+  "$IMAGE" "$@"
