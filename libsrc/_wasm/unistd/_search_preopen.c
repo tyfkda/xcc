@@ -46,12 +46,22 @@ bool _search_preopen(const char *fn_org, void *data, SearchFileCallback callback
     const char *fn2 = fn;
     size_t fnlen2 = fnlen;
 
-    if (strncmp(fn, buf, l) == 0 && fn[l] == '/') {
-      fn2 = fn + (l + 1);
-      fnlen2 = fnlen - (l + 1);
+    if (strncmp(fn, buf, l) == 0 && (fn[l] == '/' || fn[l] == '\0')) {
+      if (fn[l] == '\0' || fn[l + 1] == '\0') {
+        fn2 = ".";
+        fnlen2 = 1;
+      } else {
+        fn2 = fn + (l + 1);
+        fnlen2 = fnlen - (l + 1);
+      }
     } else if (l == 1 && *buf == '/' && *fn == '/') {
-      fn2 = fn + 1;
-      fnlen2 = fnlen - 1;
+      if (fnlen == 1) {
+        fn2 = ".";
+        fnlen2 = 1;
+      } else {
+        fn2 = fn + 1;
+        fnlen2 = fnlen - 1;
+      }
     }
 
     if (callback(base_fd, fn2, fnlen2, data))

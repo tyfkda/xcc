@@ -136,6 +136,36 @@ static int resolve_path(const char *path, char *result) {
   return 0;
 }
 
+#else  // __wasm
+
+extern ssize_t _canonicalize_path_cwd(char *buf, ssize_t size, const char *path);
+
+static int resolve_path(const char *path, char *result) {
+  ssize_t len = _canonicalize_path_cwd(result, PATH_MAX, path);
+  if (len < 0) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (len >= PATH_MAX) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+
+  bool has_trailing_slash = (len > 1 && result[len - 1] == '/');
+  if (has_trailing_slash)
+    result[--len] = '\0';
+
+  struct stat st;
+  if (stat(result, &st) < 0)
+    return -1;
+  if (has_trailing_slash && !S_ISDIR(st.st_mode)) {
+    errno = ENOTDIR;
+    return -1;
+  }
+  return 0;
+}
+#endif
+
 char *realpath(const char *path, char *resolved_path) {
   if (path == NULL) {
     errno = EINVAL;
@@ -159,4 +189,3 @@ char *realpath(const char *path, char *resolved_path) {
   free(allocated);
   return NULL;
 }
-#endif
