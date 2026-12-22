@@ -135,17 +135,22 @@ TEST(strtod) {
 #endif
 }
 
-#if !defined(__wasm)
 TEST(realpath) {
   char cwd[PATH_MAX];
   EXPECT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
 
   char expected[PATH_MAX];
+#if !defined(__wasm)
   snprintf(expected, sizeof(expected), "%s/Makefile", cwd);
+#else
+  strcpy(expected, "Makefile");
+#endif
 
   char buf[PATH_MAX];
+#if !defined(__wasm)
   EXPECT_STREQ("root", "/", realpath("/", buf));
   EXPECT_STREQ("root/..", "/", realpath("/..", buf));
+#endif
   EXPECT_STREQ("dot", cwd, realpath(".", buf));
   EXPECT_STREQ("relative", expected, realpath("./Makefile", buf));
   EXPECT_STREQ("dotdot", expected, realpath("stdlib/../Makefile", buf));
@@ -170,6 +175,5 @@ TEST(realpath) {
   EXPECT_NULL(realpath("Makefile/", buf));
   EXPECT_EQ(ENOTDIR, errno);
 }
-#endif
 
 XTEST_MAIN();
