@@ -719,7 +719,8 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   if (ir->call->label != NULL) {
     fprintf(fp, "@%.*s(", NAMES(ir->call->label));
   } else {
-    fprintf(fp, "%%%d(", valNoFunc);
+    dump_value(fp, ir->opr1, valNoFunc);
+    fprintf(fp, "(");
   }
 
   for (int i = 0, n = ir->call->total_arg_count; i < n; ++i) {
