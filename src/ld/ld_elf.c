@@ -99,7 +99,7 @@ typedef struct {
   SectionGroup section_groups[SECTION_COUNT];
 } LinkEditor;
 
-void ld_init(LinkEditor *ld, int nfiles) {
+static void ld_init(LinkEditor *ld, int nfiles) {
   ld->files = calloc_or_die(sizeof(*ld->files) * nfiles);
   ld->nfiles = nfiles;
   ld->symbol_table = alloc_table();
@@ -108,7 +108,7 @@ void ld_init(LinkEditor *ld, int nfiles) {
   assert(ld->generated_symbol_table != NULL);
 }
 
-void ld_load(LinkEditor *ld, int i, const char *filename) {
+static void ld_load(LinkEditor *ld, int i, const char *filename) {
   char *ext = get_ext(filename);
   File *file = &ld->files[i];
   file->filename = filename;
