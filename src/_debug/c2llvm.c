@@ -8,6 +8,7 @@
 #include "cc_misc.h"
 #include "codegen.h"
 #include "emit_code.h"
+#include "expr.h"
 #include "fe_misc.h"
 #include "initializer.h"
 #include "ir.h"
@@ -763,6 +764,47 @@ static void dir_subsp(FILE *fp, IR *ir, RegAlloc *ra) {
   }
 }
 
+static bool used_va_start;
+static bool used_va_end;
+static bool used_va_copy;
+
+static void dir_va_start(FILE *fp, IR *ir, RegAlloc *ra) {
+  used_va_start = true;
+  int valNo = load_value(fp, ir->opr1, ra);
+  fprintf(fp, "\tcall void @llvm.va_start.p0(ptr ");
+  dump_value(fp, ir->opr1, valNo);
+  fprintf(fp, ")\n");
+}
+
+static void dir_va_end(FILE *fp, IR *ir, RegAlloc *ra) {
+  used_va_end = true;
+  int valNo = load_value(fp, ir->opr1, ra);
+  fprintf(fp, "\tcall void @llvm.va_end.p0(ptr ");
+  dump_value(fp, ir->opr1, valNo);
+  fprintf(fp, ")\n");
+}
+
+static void dir_va_copy(FILE *fp, IR *ir, RegAlloc *ra) {
+  used_va_copy = true;
+  int valNo1 = load_value(fp, ir->opr1, ra);
+  int valNo2 = load_value(fp, ir->opr2, ra);
+  fprintf(fp, "\tcall void @llvm.va_copy.p0(ptr ");
+  dump_value(fp, ir->opr1, valNo1);
+  fprintf(fp, ", ptr ");
+  dump_value(fp, ir->opr2, valNo2);
+  fprintf(fp, ")\n");
+}
+
+static void dir_va_arg(FILE *fp, IR *ir, RegAlloc *ra) {
+  int valNo = load_value(fp, ir->opr1, ra);
+  VReg *dst = ir->dst;
+  int valNoDst = alloc_dst_val(dst);
+  fprintf(fp, "\t%%%d = va_arg ptr ", valNoDst);
+  dump_value(fp, ir->opr1, valNo);
+  fprintf(fp, ", %s\n", get_llvm_type_from_vreg(dst));
+  store_dst(fp, dst, valNoDst, ra);
+}
+
 #define dir_load_s   dir_load
 #define dir_store_s   dir_store
 #define dir_add   dir_bop
@@ -793,6 +835,8 @@ static void (*kIrTable[])(FILE *fp, IR *ir, RegAlloc *ra) = {
   [IR_JMP] = dir_jmp, [IR_TJMP] = dir_tjmp,
   [IR_PUSHARG] = dir_pusharg, [IR_CALL] = dir_call,
   [IR_SUBSP] = dir_subsp, [IR_KEEP] = dir_keep,
+  [IR_VA_START] = dir_va_start, [IR_VA_END] = dir_va_end,
+  [IR_VA_COPY] = dir_va_copy, [IR_VA_ARG] = dir_va_arg,
 };
 
 static void dump_func_param(FILE *fp, const Type *functype) {
@@ -1095,9 +1139,12 @@ static void dump_vars(FILE *fp) {
     if (varinfo->type->kind == TY_FUNC) {
       if ((storage & (VS_USED | VS_INLINE)) == VS_USED &&
           varinfo->global.func == NULL) {
+        const Name *name = varinfo->ident->ident;
+        if (name->bytes >= 10 && strncmp(name->chars, "__llvm_va_", 10) == 0)
+          continue;
         const Type *functype = varinfo->type;
         assert(functype->kind == TY_FUNC);
-        fprintf(fp, "declare %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(varinfo->ident->ident));
+        fprintf(fp, "declare %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(name));
         dump_func_param(fp, functype);
         fprintf(fp, ")\n");
       }
@@ -1118,9 +1165,145 @@ void gen_llvm(Vector *decls) {
 
   dump_vars(fp);
   do_dump_ir(fp, decls);
+
+  if (used_va_start)
+    fprintf(fp, "declare void @llvm.va_start.p0(ptr)\n");
+  if (used_va_end)
+    fprintf(fp, "declare void @llvm.va_end.p0(ptr)\n");
+  if (used_va_copy)
+    fprintf(fp, "declare void @llvm.va_copy.p0(ptr, ptr)\n");
 }
 
 ////
+
+static Expr *make_va_ptr(Expr *ap) {
+  if (ap->type->kind == TY_ARRAY)
+    return ap;
+  return make_refer(ap->token, ap);
+}
+
+static Expr *make_llvm_va_call(const Token *ident, const char *builtin_name, Type *rettype,
+                               Vector *args) {
+  Vector *param_types = new_vector();
+  for (int i = 0; i < args->len; ++i)
+    vec_push(param_types, &tyVoidPtr);
+  Type *functype = new_func_type(rettype, param_types, false);
+  Expr *func = new_expr_variable(alloc_cname(builtin_name), functype, ident, global_scope);
+  return new_expr_funcall(ident, functype, func, args);
+}
+
+static Expr *proc_llvm_va_start(const Token *ident) {
+  consume(TK_LPAR, "`(' expected");
+  Token *token;
+  Vector *args = parse_args(&token);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, token, "two arguments expected");
+    return new_expr_fixlit(&tyInt, ident, 0);
+  }
+  Expr *ap = args->data[0];
+  Expr *param = args->data[1];
+  used_as_value(ap);
+  used_as_value(param);
+
+  Vector *call_args = new_vector();
+  vec_push(call_args, make_va_ptr(ap));
+  return make_llvm_va_call(ident, "__llvm_va_start", &tyVoid, call_args);
+}
+
+static Expr *proc_llvm_va_end(const Token *ident) {
+  consume(TK_LPAR, "`(' expected");
+  Token *token;
+  Vector *args = parse_args(&token);
+  if (args->len != 1) {
+    parse_error(PE_NOFATAL, token, "one argument expected");
+    return new_expr_fixlit(&tyInt, ident, 0);
+  }
+  Expr *ap = args->data[0];
+  used_as_value(ap);
+
+  Vector *call_args = new_vector();
+  vec_push(call_args, make_va_ptr(ap));
+  return make_llvm_va_call(ident, "__llvm_va_end", &tyVoid, call_args);
+}
+
+static Expr *proc_llvm_va_copy(const Token *ident) {
+  consume(TK_LPAR, "`(' expected");
+  Token *token;
+  Vector *args = parse_args(&token);
+  if (args->len != 2) {
+    parse_error(PE_NOFATAL, token, "two arguments expected");
+    return new_expr_fixlit(&tyInt, ident, 0);
+  }
+  Expr *dst = args->data[0];
+  Expr *src = args->data[1];
+  used_as_value(dst);
+  used_as_value(src);
+
+  Vector *call_args = new_vector();
+  vec_push(call_args, make_va_ptr(dst));
+  vec_push(call_args, make_va_ptr(src));
+  return make_llvm_va_call(ident, "__llvm_va_copy", &tyVoid, call_args);
+}
+
+static Expr *proc_llvm_va_arg(const Token *ident) {
+  consume(TK_LPAR, "`(' expected");
+  Expr *ap = parse_assign();
+  consume(TK_COMMA, "`,' expected");
+  ParsedTypeInfo tinfo;
+  Type *type = parse_var_def(NULL, &tinfo);
+  consume(TK_RPAR, "`)' expected");
+  used_as_value(ap);
+
+  Vector *call_args = new_vector();
+  vec_push(call_args, make_va_ptr(ap));
+  return make_llvm_va_call(ident, "__llvm_va_arg", type, call_args);
+}
+
+static VReg *gen_llvm_va_start(Expr *expr) {
+  VReg *ap = gen_expr(expr->funcall.args->data[0]);
+  new_ir_va_start(ap);
+  return NULL;
+}
+
+static VReg *gen_llvm_va_end(Expr *expr) {
+  VReg *ap = gen_expr(expr->funcall.args->data[0]);
+  new_ir_va_end(ap);
+  return NULL;
+}
+
+static VReg *gen_llvm_va_copy(Expr *expr) {
+  VReg *dst = gen_expr(expr->funcall.args->data[0]);
+  VReg *src = gen_expr(expr->funcall.args->data[1]);
+  new_ir_va_copy(dst, src);
+  return NULL;
+}
+
+static VReg *gen_llvm_va_arg(Expr *expr) {
+  VReg *ap = gen_expr(expr->funcall.args->data[0]);
+  const Type *type = expr->type;
+  return new_ir_va_arg(ap, to_vsize(type), to_vflag(type))->dst;
+}
+
+static void install_llvm_builtins(void) {
+  static BuiltinExprProc p_va_start = &proc_llvm_va_start;
+  static BuiltinExprProc p_va_end = &proc_llvm_va_end;
+  static BuiltinExprProc p_va_copy = &proc_llvm_va_copy;
+  static BuiltinExprProc p_va_arg = &proc_llvm_va_arg;
+  add_builtin_expr_ident("__builtin_va_start", &p_va_start);
+  add_builtin_expr_ident("__builtin_va_end", &p_va_end);
+  add_builtin_expr_ident("__builtin_va_copy", &p_va_copy);
+  add_builtin_expr_ident("__builtin_va_arg", &p_va_arg);
+
+  static BuiltinFunctionProc g_va_start = &gen_llvm_va_start;
+  static BuiltinFunctionProc g_va_end = &gen_llvm_va_end;
+  static BuiltinFunctionProc g_va_copy = &gen_llvm_va_copy;
+  static BuiltinFunctionProc g_va_arg = &gen_llvm_va_arg;
+  Type *ty_va_fn = new_func_type(&tyVoid, new_vector(), true);
+  add_builtin_function("__llvm_va_start", ty_va_fn, &g_va_start, true);
+  add_builtin_function("__llvm_va_end", ty_va_fn, &g_va_end, true);
+  add_builtin_function("__llvm_va_copy", ty_va_fn, &g_va_copy, true);
+  add_builtin_function("__llvm_va_arg", ty_va_fn, &g_va_arg, true);
+}
 
 static void init_compiler(Vector *decls) {
   init_lexer();
@@ -1134,6 +1317,7 @@ static void init_compiler(Vector *decls) {
   // set_fixnum_size(FX_ENUM,  4, 4);
 
   install_builtins(decls);
+  install_llvm_builtins();
 }
 
 static void compile1(FILE *ifp, const char *filename, Vector *decls) {
