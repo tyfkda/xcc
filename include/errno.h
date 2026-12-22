@@ -48,7 +48,11 @@ extern int *__errno_location(void) /*__THROW __attribute__((__const__))*/;
 #define ERANGE          34      /* Math result not representable */
 
 #if defined(__APPLE__)
+#define ELOOP           62      /* Too many levels of symbolic links */
+#define ENAMETOOLONG    63      /* File name too long */
 #define ENOSYS          78      /* Function not implemented */
 #else
+#define ENAMETOOLONG    36      /* File name too long */
 #define ENOSYS          38      /* Function not implemented */
+#define ELOOP           40      /* Too many symbolic links encountered */
 #endif

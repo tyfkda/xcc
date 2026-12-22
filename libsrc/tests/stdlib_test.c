@@ -1,7 +1,9 @@
 #include <stdlib.h>
 
+#include <errno.h>
 #include <limits.h>
 #include <float.h>
+#include <unistd.h>
 
 #include "../../tests/xtest.h"
 
@@ -132,5 +134,42 @@ TEST(strtod) {
   EXPECT_DEQ(FLT_MAX, flt_max_in_hex);
 #endif
 }
+
+#if !defined(__wasm)
+TEST(realpath) {
+  char cwd[PATH_MAX];
+  EXPECT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+
+  char expected[PATH_MAX];
+  snprintf(expected, sizeof(expected), "%s/Makefile", cwd);
+
+  char buf[PATH_MAX];
+  EXPECT_STREQ("root", "/", realpath("/", buf));
+  EXPECT_STREQ("root/..", "/", realpath("/..", buf));
+  EXPECT_STREQ("dot", cwd, realpath(".", buf));
+  EXPECT_STREQ("relative", expected, realpath("./Makefile", buf));
+  EXPECT_STREQ("dotdot", expected, realpath("stdlib/../Makefile", buf));
+
+  char *allocated = realpath("Makefile", NULL);
+  EXPECT_STREQ("allocated", expected, allocated);
+  free(allocated);
+
+  errno = 0;
+  EXPECT_NULL(realpath(NULL, buf));
+  EXPECT_EQ(EINVAL, errno);
+
+  errno = 0;
+  EXPECT_NULL(realpath("", buf));
+  EXPECT_EQ(ENOENT, errno);
+
+  errno = 0;
+  EXPECT_NULL(realpath("no_such_file_for_realpath_test", buf));
+  EXPECT_EQ(ENOENT, errno);
+
+  errno = 0;
+  EXPECT_NULL(realpath("Makefile/", buf));
+  EXPECT_EQ(ENOTDIR, errno);
+}
+#endif
 
 XTEST_MAIN();
