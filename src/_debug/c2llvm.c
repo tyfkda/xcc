@@ -37,6 +37,8 @@ char *get_llvm_type(const Type *type) {
       size_t size = type_size(type);
       return kFxTypes[most_significant_bit(size)];
     }
+  case TY_FLONUM:
+    return type_size(type) == 4 ? "float" : "double";
   default:  assert(false); break;
   }
 }
@@ -46,7 +48,7 @@ char *get_llvm_type_from_vreg(const VReg *vreg) {
     return "ptr";
 
   if (vreg->flag & VRF_FLONUM) {
-    assert(false);
+    return vreg->vsize == VRegSize4 ? "float" : "double";
   } else {
     return kFxTypes[vreg->vsize];
   }
@@ -286,6 +288,14 @@ static int load_value(FILE *fp, VReg *vreg, RegAlloc *ra) {
 
 static void dump_value(FILE *fp, VReg *vreg, int valNo) {
   if (vreg->flag & VRF_CONST) {
+#ifndef __NO_FLONUM
+    if (vreg->flag & VRF_FLONUM) {
+      union { double d; uint64_t u; } u;
+      u.d = vreg->vsize == VRegSize4 ? (double)(float)vreg->flonum.value : vreg->flonum.value;
+      fprintf(fp, "0x%016" PRIx64, u.u);
+      return;
+    }
+#endif
     if (vreg->flag & VRF_PTR) {
       if (vreg->fixnum == 0)
         fprintf(fp, "null");
@@ -413,24 +423,33 @@ static void dir_unary(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNo = load_value(fp, ir->opr1, ra);
 
   VReg *dst = ir->dst;
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
-  fprintf(fp, "\t%%%d = %s %s %d, ", valNoDst, kOps[ir->kind], get_llvm_type_from_vreg(ir->dst), kConsts[ir->kind]);
-  dump_value(fp, ir->opr1, valNo);
-  fprintf(fp, "\n");
-  if (dst->flag & _VRF_ALLOCATED) {
-    fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(dst), valNoDst);
-    dump_vreg(fp, dst, ra);
+  int valNoDst = alloc_dst_val(dst);
+  if (dst->flag & VRF_FLONUM) {
+    assert(ir->kind == IR_NEG);
+    fprintf(fp, "\t%%%d = fneg %s ", valNoDst, get_llvm_type_from_vreg(dst));
+    dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, "\n");
+  } else {
+    fprintf(fp, "\t%%%d = %s %s %d, ", valNoDst, kOps[ir->kind], get_llvm_type_from_vreg(dst), kConsts[ir->kind]);
+    dump_value(fp, ir->opr1, valNo);
     fprintf(fp, "\n");
   }
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_bop(FILE *fp, IR *ir, RegAlloc *ra) {
-  static char *kOps[] = {
+  static const char *kSignedOps[] = {
     [IR_ADD] = "add", [IR_SUB] = "sub", [IR_MUL] = "mul", [IR_DIV] = "sdiv", [IR_MOD] = "srem",
     [IR_BITAND] = "and", [IR_BITOR] = "or", [IR_BITXOR] = "xor",
     [IR_LSHIFT] = "shl", [IR_RSHIFT] = "ashr",
+  };
+  static const char *kUnsignedOps[] = {
+    [IR_ADD] = "add", [IR_SUB] = "sub", [IR_MUL] = "mul", [IR_DIV] = "udiv", [IR_MOD] = "urem",
+    [IR_BITAND] = "and", [IR_BITOR] = "or", [IR_BITXOR] = "xor",
+    [IR_LSHIFT] = "shl", [IR_RSHIFT] = "lshr",
+  };
+  static const char *kFloatOps[] = {
+    [IR_ADD] = "fadd", [IR_SUB] = "fsub", [IR_MUL] = "fmul", [IR_DIV] = "fdiv",
   };
 
   int valNo1 = load_value(fp, ir->opr1, ra);
@@ -438,7 +457,20 @@ static void dir_bop(FILE *fp, IR *ir, RegAlloc *ra) {
 
   VReg *dst = ir->dst;
 
-  if (ir->dst->flag & VRF_PTR) {
+  if ((ir->opr1->flag & VRF_PTR) && (ir->opr2->flag & VRF_PTR)) {
+    const char *dst_ty = get_llvm_type_from_vreg(dst);
+    int p1 = ++tmpValNo;
+    fprintf(fp, "\t%%%d = ptrtoint ptr ", p1);
+    dump_value(fp, ir->opr1, valNo1);
+    fprintf(fp, " to %s\n", dst_ty);
+    int p2 = ++tmpValNo;
+    fprintf(fp, "\t%%%d = ptrtoint ptr ", p2);
+    dump_value(fp, ir->opr2, valNo2);
+    fprintf(fp, " to %s\n", dst_ty);
+    int valNoDst = alloc_dst_val(dst);
+    fprintf(fp, "\t%%%d = %s %s %%%d, %%%d\n", valNoDst, kSignedOps[ir->kind], dst_ty, p1, p2);
+    store_dst(fp, dst, valNoDst, ra);
+  } else if (ir->dst->flag & VRF_PTR) {
     assert(ir->opr1->flag & VRF_PTR);
     assert(!(ir->opr2->flag & VRF_PTR));
     int idxValNo = valNo2;
@@ -462,22 +494,18 @@ static void dir_bop(FILE *fp, IR *ir, RegAlloc *ra) {
       dump_value(fp, ir->opr2, valNo2);
     fprintf(fp, "\n");
     store_dst(fp, dst, valNoDst, ra);
-  } else if ((ir->opr1->flag & VRF_PTR) && (ir->opr2->flag & VRF_PTR)) {
-    const char *dst_ty = get_llvm_type_from_vreg(dst);
-    int p1 = ++tmpValNo;
-    fprintf(fp, "\t%%%d = ptrtoint ptr ", p1);
-    dump_value(fp, ir->opr1, valNo1);
-    fprintf(fp, " to %s\n", dst_ty);
-    int p2 = ++tmpValNo;
-    fprintf(fp, "\t%%%d = ptrtoint ptr ", p2);
-    dump_value(fp, ir->opr2, valNo2);
-    fprintf(fp, " to %s\n", dst_ty);
+  } else if (dst->flag & VRF_FLONUM) {
     int valNoDst = alloc_dst_val(dst);
-    fprintf(fp, "\t%%%d = %s %s %%%d, %%%d\n", valNoDst, kOps[ir->kind], dst_ty, p1, p2);
+    fprintf(fp, "\t%%%d = %s %s ", valNoDst, kFloatOps[ir->kind], get_llvm_type_from_vreg(dst));
+    dump_value(fp, ir->opr1, valNo1);
+    fprintf(fp, ", ");
+    dump_value(fp, ir->opr2, valNo2);
+    fprintf(fp, "\n");
     store_dst(fp, dst, valNoDst, ra);
   } else {
+    const char *op = (ir->opr1->flag & VRF_UNSIGNED) ? kUnsignedOps[ir->kind] : kSignedOps[ir->kind];
     int valNoDst = alloc_dst_val(dst);
-    fprintf(fp, "\t%%%d = %s %s ", valNoDst, kOps[ir->kind], get_llvm_type_from_vreg(ir->dst));
+    fprintf(fp, "\t%%%d = %s %s ", valNoDst, op, get_llvm_type_from_vreg(dst));
     dump_value(fp, ir->opr1, valNo1);
     fprintf(fp, ", ");
     dump_value(fp, ir->opr2, valNo2);
@@ -486,44 +514,58 @@ static void dir_bop(FILE *fp, IR *ir, RegAlloc *ra) {
   }
 }
 
-static void dir_cond(FILE *fp, IR *ir, RegAlloc *ra) {
-  assert(!(ir->opr1->flag & VRF_FLONUM));
+static int emit_cmp(FILE *fp, enum ConditionKind cond, VReg *opr1, VReg *opr2, RegAlloc *ra) {
+  static const char *kICondSigned[] = {NULL, NULL, "eq", "ne", "slt", "sle", "sge", "sgt"};
+  static const char *kICondUnsigned[] = {NULL, NULL, "eq", "ne", "ult", "ule", "uge", "ugt"};
+  static const char *kFCond[] = {NULL, NULL, "oeq", "une", "olt", "ole", "oge", "ogt"};
 
-  VReg *dst = ir->dst, *opr1 = ir->opr1, *opr2 = ir->opr2;
-
-  assert(ir->cond.kind != COND_NONE);
-  assert(ir->cond.kind != COND_ANY);
-  static char *kCond[] = {NULL, NULL, "eq", "ne", "slt", "sle", "sge", "sgt", NULL, NULL, "eq", "ne", "ult", "ule", "uge", "ugt"};
   int valNo1 = load_value(fp, opr1, ra);
   int valNo2 = load_value(fp, opr2, ra);
   int valNoTmp = ++tmpValNo;
-  fprintf(fp, "\t%%%d = icmp %s %s ", valNoTmp, kCond[ir->cond.kind], get_llvm_type_from_vreg(opr1));
+  if (opr1->flag & VRF_FLONUM) {
+    fprintf(fp, "\t%%%d = fcmp %s %s ", valNoTmp, kFCond[cond], get_llvm_type_from_vreg(opr1));
+  } else {
+    const char *cc = (opr1->flag & (VRF_UNSIGNED | VRF_PTR)) ? kICondUnsigned[cond] : kICondSigned[cond];
+    fprintf(fp, "\t%%%d = icmp %s %s ", valNoTmp, cc, get_llvm_type_from_vreg(opr1));
+  }
   dump_value(fp, opr1, valNo1);
   fprintf(fp, ", ");
   dump_value(fp, opr2, valNo2);
   fprintf(fp, "\n");
+  return valNoTmp;
+}
 
-  int valNoDst = ++tmpValNo;
-  if (!(dst->flag & _VRF_ALLOCATED))
-    assert(dst->phys < 0), dst->phys = tmpValNo;
+static void dir_cond(FILE *fp, IR *ir, RegAlloc *ra) {
+  VReg *dst = ir->dst, *opr1 = ir->opr1, *opr2 = ir->opr2;
+
+  assert(ir->cond.kind != COND_NONE);
+  assert(ir->cond.kind != COND_ANY);
+  int valNoTmp = emit_cmp(fp, ir->cond.kind, opr1, opr2, ra);
+
+  int valNoDst = alloc_dst_val(dst);
   fprintf(fp, "\t%%%d = zext i1 %%%d to %s\n", valNoDst, valNoTmp, get_llvm_type_from_vreg(dst));
-  if (dst->flag & _VRF_ALLOCATED) {
-    fprintf(fp, "\tstore %s %%%d, ptr ", get_llvm_type_from_vreg(dst), valNoDst);
-    dump_vreg(fp, dst, ra);
-    fprintf(fp, "\n");
-  }
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_cast(FILE *fp, IR *ir, RegAlloc *ra) {
   assert((ir->opr1->flag & VRF_CONST) == 0);
-  if (ir->dst->flag & VRF_FLONUM) {
-    assert(!"TODO");
-  } else if (ir->opr1->flag & VRF_FLONUM) {
-    assert(!"TODO");
+  const char *cast_opr;
+  bool dst_flo = (ir->dst->flag & VRF_FLONUM) != 0;
+  bool src_flo = (ir->opr1->flag & VRF_FLONUM) != 0;
+  if (dst_flo && src_flo) {
+    if (ir->dst->vsize > ir->opr1->vsize)
+      cast_opr = "fpext";
+    else if (ir->dst->vsize < ir->opr1->vsize)
+      cast_opr = "fptrunc";
+    else
+      cast_opr = "bitcast";
+  } else if (dst_flo && !src_flo) {
+    cast_opr = (ir->opr1->flag & VRF_UNSIGNED) ? "uitofp" : "sitofp";
+  } else if (!dst_flo && src_flo) {
+    cast_opr = (ir->dst->flag & VRF_UNSIGNED) ? "fptoui" : "fptosi";
   } else {
     bool dst_ptr = (ir->dst->flag & VRF_PTR) != 0;
     bool src_ptr = (ir->opr1->flag & VRF_PTR) != 0;
-    const char *cast_opr;
     if (dst_ptr && !src_ptr) {
       cast_opr = "inttoptr";
     } else if (!dst_ptr && src_ptr) {
@@ -537,15 +579,15 @@ static void dir_cast(FILE *fp, IR *ir, RegAlloc *ra) {
     } else {
       cast_opr = "bitcast";
     }
-
-    int valNo = load_value(fp, ir->opr1, ra);
-    VReg *dst = ir->dst;
-    int valNoDst = alloc_dst_val(dst);
-    fprintf(fp, "\t%%%d = %s %s ", valNoDst, cast_opr, get_llvm_type_from_vreg(ir->opr1));
-    dump_value(fp, ir->opr1, valNo);
-    fprintf(fp, " to %s\n", get_llvm_type_from_vreg(dst));
-    store_dst(fp, dst, valNoDst, ra);
   }
+
+  int valNo = load_value(fp, ir->opr1, ra);
+  VReg *dst = ir->dst;
+  int valNoDst = alloc_dst_val(dst);
+  fprintf(fp, "\t%%%d = %s %s ", valNoDst, cast_opr, get_llvm_type_from_vreg(ir->opr1));
+  dump_value(fp, ir->opr1, valNo);
+  fprintf(fp, " to %s\n", get_llvm_type_from_vreg(dst));
+  store_dst(fp, dst, valNoDst, ra);
 }
 
 static void dir_mov(FILE *fp, IR *ir, RegAlloc *ra) {
@@ -630,16 +672,7 @@ static void dir_tjmp(FILE *fp, IR *ir, RegAlloc *ra) {
 
 static void dir_jmp_cond(FILE *fp, IR *ir, RegAlloc *ra, BB *nextbb) {
   assert(ir->jmp.cond != COND_ANY);
-  static char *kCond[] = {NULL, NULL, "eq", "ne", "slt", "sle", "sge", "sgt", NULL, NULL, "eq", "ne", "ult", "ule", "uge", "ugt"};
-  int valNo1 = load_value(fp, ir->opr1, ra);
-  int valNo2 = load_value(fp, ir->opr2, ra);
-  int valNoCond = ++tmpValNo;
-  fprintf(fp, "\t%%%d = icmp %s %s ", valNoCond, kCond[ir->jmp.cond], get_llvm_type_from_vreg(ir->opr1));
-  dump_value(fp, ir->opr1, valNo1);
-  fprintf(fp, ", ");
-  dump_value(fp, ir->opr2, valNo2);
-  fprintf(fp, "\n");
-
+  int valNoCond = emit_cmp(fp, ir->jmp.cond, ir->opr1, ir->opr2, ra);
   fprintf(fp, "\tbr i1 %%%d, label %%%.*s, label %%%.*s\n", valNoCond, NAMES(ir->jmp.bb->label), NAMES(nextbb->label));
 }
 
@@ -717,9 +750,16 @@ static void dir_keep(FILE *fp, IR *ir, RegAlloc *ra) {
   fprintf(fp, "\n");
 }
 
-static void dir_dummy(FILE *fp, IR *ir, RegAlloc *ra) {
-  UNUSED(ra);
-  fprintf(fp, "\tIR%d   // TODO\n", ir->kind);
+static void dir_subsp(FILE *fp, IR *ir, RegAlloc *ra) {
+  int valNo = load_value(fp, ir->opr1, ra);
+  VReg *dst = ir->dst;
+  if (dst != NULL) {
+    int valNoDst = alloc_dst_val(dst);
+    fprintf(fp, "\t%%%d = alloca i8, %s ", valNoDst, get_llvm_type_from_vreg(ir->opr1));
+    dump_value(fp, ir->opr1, valNo);
+    fprintf(fp, ", align 16\n");
+    store_dst(fp, dst, valNoDst, ra);
+  }
 }
 
 #define dir_load_s   dir_load
@@ -736,7 +776,6 @@ static void dir_dummy(FILE *fp, IR *ir, RegAlloc *ra) {
 #define dir_rshift   dir_bop
 #define dir_neg   dir_unary
 #define dir_bitnot   dir_unary
-#define dir_subsp   dir_dummy
 
 static void (*kIrTable[])(FILE *fp, IR *ir, RegAlloc *ra) = {
   [IR_BOFS] = dir_bofs, [IR_IOFS] = dir_iofs, [IR_SOFS] = dir_sofs,
