@@ -1,3 +1,5 @@
+#include "../config.h"
+
 #include <assert.h>
 #include <ctype.h>
 #include <inttypes.h>  // PRId64, PRIdPTR
@@ -40,8 +42,25 @@ char *get_llvm_type(const Type *type) {
     }
   case TY_FLONUM:
     return type_size(type) == 4 ? "float" : "double";
+  case TY_STRUCT:
+  case TY_ARRAY:
+    return fmt("[%zu x i8]", type_size(type));
   default:  assert(false); break;
   }
+}
+
+static const char *get_llvm_struct_abi_type(const Type *type) {
+  assert(type->kind == TY_STRUCT);
+  size_t size = type_size(type);
+  if (size == 0)
+    return NULL;
+  if (is_small_struct(type))
+    return size <= 8 ? "i64" : "[2 x i64]";
+#if STRUCT_ARG_AS_POINTER
+  return "ptr";
+#else
+  return fmt("ptr byval([%zu x i8]) align %zu", size, align_size(type));
+#endif
 }
 
 char *get_llvm_type_from_vreg(const VReg *vreg) {
@@ -684,6 +703,11 @@ static void dir_pusharg(FILE *fp, IR *ir, RegAlloc *ra) {
   fprintf(fp, "\n");
 }
 
+static bool used_va_start;
+static bool used_va_end;
+static bool used_va_copy;
+static bool used_memcpy;
+
 static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   int valNoFunc = -1;
   if (ir->call->label == NULL) {
@@ -691,11 +715,56 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   }
 
   VReg **args = ir->call->args;
-  Vector *argValNos = new_vector();
-  for (int i = 0, n = ir->call->total_arg_count; i < n; ++i) {
+  const Type **arg_types = ir->call->arg_types;
+  int total = ir->call->total_arg_count;
+  int *argValNos = total > 0 ? calloc_or_die(sizeof(int) * total) : NULL;
+  const char **argAbiTypes = total > 0 ? calloc_or_die(sizeof(const char*) * total) : NULL;
+  bool *argIsTempVal = total > 0 ? calloc_or_die(sizeof(bool) * total) : NULL;
+
+  for (int i = 0; i < total; ++i) {
     VReg *arg = args[i];
+    const Type *arg_type = arg_types != NULL ? arg_types[i] : NULL;
     int valNo = load_value(fp, arg, ra);
-    vec_push(argValNos, INT2VOIDP(valNo));
+
+    if (arg_type != NULL && arg_type->kind == TY_STRUCT) {
+      size_t size = type_size(arg_type);
+      if (size == 0) {
+        argAbiTypes[i] = NULL;
+        continue;
+      }
+      const char *abi_ty = get_llvm_struct_abi_type(arg_type);
+      argAbiTypes[i] = abi_ty;
+      if (is_small_struct(arg_type)) {
+        size_t buf_size = size <= 8 ? 8 : 16;
+        int bufVal = ++tmpValNo;
+        fprintf(fp, "\t%%%d = alloca [%zu x i8], align 8\n", bufVal, buf_size);
+        fprintf(fp, "\tstore %s zeroinitializer, ptr %%%d\n", abi_ty, bufVal);
+        used_memcpy = true;
+        fprintf(fp, "\tcall void @llvm.memcpy.p0.p0.i64(ptr %%%d, ptr ", bufVal);
+        dump_value(fp, arg, valNo);
+        fprintf(fp, ", i64 %zu, i1 false)\n", size);
+        int loadedVal = ++tmpValNo;
+        fprintf(fp, "\t%%%d = load %s, ptr %%%d\n", loadedVal, abi_ty, bufVal);
+        argValNos[i] = loadedVal;
+        argIsTempVal[i] = true;
+      } else {
+#if STRUCT_ARG_AS_POINTER
+        int bufVal = ++tmpValNo;
+        fprintf(fp, "\t%%%d = alloca [%zu x i8], align %zu\n", bufVal, size, align_size(arg_type));
+        used_memcpy = true;
+        fprintf(fp, "\tcall void @llvm.memcpy.p0.p0.i64(ptr %%%d, ptr ", bufVal);
+        dump_value(fp, arg, valNo);
+        fprintf(fp, ", i64 %zu, i1 false)\n", size);
+        argValNos[i] = bufVal;
+        argIsTempVal[i] = true;
+#else
+        argValNos[i] = valNo;
+#endif
+      }
+    } else {
+      argAbiTypes[i] = get_llvm_type_from_vreg(arg);
+      argValNos[i] = valNo;
+    }
   }
 
   int valNoDst = -1;
@@ -708,14 +777,16 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
   }
   if (ir->call->vaarg_start >= 0) {
     fprintf(fp, "(");
+    int emitted = 0;
     int n = ir->call->vaarg_start;
     for (int i = 0; i < n; ++i) {
-      if (i != 0)
+      if (argAbiTypes[i] == NULL)
+        continue;
+      if (emitted++ != 0)
         fprintf(fp, ", ");
-      VReg *arg = args[i];
-      fprintf(fp, "%s", get_llvm_type_from_vreg(arg));
+      fprintf(fp, "%s", argAbiTypes[i]);
     }
-    fprintf(fp, "%s...) ", n > 0 ? ", " : "");
+    fprintf(fp, "%s...) ", emitted > 0 ? ", " : "");
   }
   if (ir->call->label != NULL) {
     fprintf(fp, "@%.*s(", NAMES(ir->call->label));
@@ -724,20 +795,22 @@ static void dir_call(FILE *fp, IR *ir, RegAlloc *ra) {
     fprintf(fp, "(");
   }
 
-  for (int i = 0, n = ir->call->total_arg_count; i < n; ++i) {
-    if (i != 0)
+  int emitted = 0;
+  for (int i = 0; i < total; ++i) {
+    if (argAbiTypes[i] == NULL)
+      continue;
+    if (emitted++ != 0)
       fprintf(fp, ", ");
-    VReg *arg = args[i];
-    int valNo = VOIDP2INT(argValNos->data[i]);
-    fprintf(fp, "%s ", get_llvm_type_from_vreg(arg));
-    dump_value(fp, arg, valNo);
+    fprintf(fp, "%s ", argAbiTypes[i]);
+    if (argIsTempVal[i])
+      fprintf(fp, "%%%d", argValNos[i]);
+    else
+      dump_value(fp, args[i], argValNos[i]);
   }
   fprintf(fp, ")\n");
 
   if (dst != NULL)
     store_dst(fp, dst, valNoDst, ra);
-
-  free_vector(argValNos);
 }
 
 static void dir_keep(FILE *fp, IR *ir, RegAlloc *ra) {
@@ -763,10 +836,6 @@ static void dir_subsp(FILE *fp, IR *ir, RegAlloc *ra) {
     store_dst(fp, dst, valNoDst, ra);
   }
 }
-
-static bool used_va_start;
-static bool used_va_end;
-static bool used_va_copy;
 
 static void dir_va_start(FILE *fp, IR *ir, RegAlloc *ra) {
   used_va_start = true;
@@ -839,22 +908,48 @@ static void (*kIrTable[])(FILE *fp, IR *ir, RegAlloc *ra) = {
   [IR_VA_COPY] = dir_va_copy, [IR_VA_ARG] = dir_va_arg,
 };
 
-static void dump_func_param(FILE *fp, const Type *functype) {
+static void dump_func_param(FILE *fp, const Type *functype, bool is_def) {
+  int emitted = 0;
   if (functype->func.param_vars != NULL) {
     for (int i = 0; i < functype->func.param_vars->len; ++i) {
-      if (i != 0)
-        fprintf(fp, ", ");
       VarInfo *varinfo = functype->func.param_vars->data[i];
-      VReg *vreg = varinfo->local.vreg;
-      if (vreg == NULL)
-        fprintf(fp, "%s", get_llvm_type(varinfo->type));
+      const Type *type = varinfo->type;
+      const char *ty_str;
+      if (type->kind == TY_STRUCT) {
+        ty_str = get_llvm_struct_abi_type(type);
+        if (ty_str == NULL)
+          continue;
+      } else if (varinfo->local.vreg != NULL) {
+        ty_str = get_llvm_type_from_vreg(varinfo->local.vreg);
+      } else {
+        ty_str = get_llvm_type(type);
+      }
+      if (emitted++ != 0)
+        fprintf(fp, ", ");
+      if (is_def)
+        fprintf(fp, "%s %%.param.%.*s", ty_str, NAMES(varinfo->ident->ident));
       else
-        fprintf(fp, "%s %%.param.%.*s", get_llvm_type_from_vreg(vreg), NAMES(varinfo->ident->ident));
+        fprintf(fp, "%s", ty_str);
     }
-
-    if (functype->func.vaargs)
-      fprintf(fp, "%s...", functype->func.param_vars->len > 0 ? ", " : "");
+  } else if (functype->func.params != NULL) {
+    for (int i = 0; i < functype->func.params->len; ++i) {
+      const Type *type = functype->func.params->data[i];
+      const char *ty_str;
+      if (type->kind == TY_STRUCT) {
+        ty_str = get_llvm_struct_abi_type(type);
+        if (ty_str == NULL)
+          continue;
+      } else {
+        ty_str = get_llvm_type(type);
+      }
+      if (emitted++ != 0)
+        fprintf(fp, ", ");
+      fprintf(fp, "%s", ty_str);
+    }
   }
+
+  if (functype->func.vaargs)
+    fprintf(fp, "%s...", emitted > 0 ? ", " : "");
 }
 
 static void dump_func_ir(FILE *fp, Function *func) {
@@ -890,7 +985,7 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
   const Type *functype = func->type;
   const Type *rettype = functype->func.ret;
   fprintf(fp, "define %s @%.*s(", get_llvm_type(rettype), NAMES(func->ident->ident));
-  dump_func_param(fp, functype);
+  dump_func_param(fp, functype, true);
   fprintf(fp, ") {\n");
 
   if (rettype->kind != TY_VOID) {
@@ -959,12 +1054,38 @@ fprintf(stderr, "dump_func_ir: %.*s\n", NAMES(func->ident->ident));
   for (int i = 0; i < stack_vars->len; ++i) {
     VarInfo *varinfo = stack_vars->data[i];
     const Type *type = varinfo->type;
+    size_t size = type_size(type);
+    size_t align = align_size(type);
+    if ((varinfo->storage & VS_PARAM) && type->kind == TY_STRUCT) {
+      if (is_small_struct(type) && size > 0) {
+        size_t buf_size = size <= 8 ? 8 : 16;
+        const char *abi_ty = get_llvm_struct_abi_type(type);
+        fprintf(fp, "\t%%V%.*s = alloca [%zu x i8], align %zu\n",
+                NAMES(varinfo->ident->ident), buf_size, MAX(align, (size_t)8));
+        fprintf(fp, "\tstore %s %%.param.%.*s, ptr %%V%.*s\n",
+                abi_ty, NAMES(varinfo->ident->ident), NAMES(varinfo->ident->ident));
+        continue;
+      }
+#if !STRUCT_ARG_AS_POINTER
+      if (size > 0) {
+        fprintf(fp, "\t%%V%.*s = alloca [%zu x i8], align %zu\n",
+                NAMES(varinfo->ident->ident), size, align);
+        used_memcpy = true;
+        fprintf(fp, "\tcall void @llvm.memcpy.p0.p0.i64(ptr %%V%.*s, ptr %%.param.%.*s, i64 %zu, i1 false)\n",
+                NAMES(varinfo->ident->ident), NAMES(varinfo->ident->ident), size);
+        continue;
+      }
+#endif
+    }
     const Type *elemtype = &tyChar;
     if (type->kind == TY_ARRAY && is_prim_type(type->pa.ptrof))
       elemtype = type->pa.ptrof;
+    size_t alloc_size = size;
+    if (type->kind == TY_STRUCT && is_small_struct(type) && size > 0)
+      alloc_size = size <= 8 ? 8 : 16;
     fprintf(fp, "\t%%V%.*s = alloca [%zu x %s], align %zu  ; ",
-            NAMES(varinfo->ident->ident), type_size(varinfo->type) / type_size(elemtype),
-            get_llvm_type(elemtype), align_size(varinfo->type));
+            NAMES(varinfo->ident->ident), alloc_size / type_size(elemtype),
+            get_llvm_type(elemtype), MAX(align, (size_t)1));
     print_type(fp, varinfo->type);
     fprintf(fp, ", stack-offset=%4d, storage=0x%x\n", varinfo->local.frameinfo->offset, varinfo->storage);
   }
@@ -1145,7 +1266,7 @@ static void dump_vars(FILE *fp) {
         const Type *functype = varinfo->type;
         assert(functype->kind == TY_FUNC);
         fprintf(fp, "declare %s @%.*s(", get_llvm_type(functype->func.ret), NAMES(name));
-        dump_func_param(fp, functype);
+        dump_func_param(fp, functype, false);
         fprintf(fp, ")\n");
       }
       continue;
@@ -1172,6 +1293,8 @@ void gen_llvm(Vector *decls) {
     fprintf(fp, "declare void @llvm.va_end.p0(ptr)\n");
   if (used_va_copy)
     fprintf(fp, "declare void @llvm.va_copy.p0(ptr, ptr)\n");
+  if (used_memcpy)
+    fprintf(fp, "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n");
 }
 
 ////
