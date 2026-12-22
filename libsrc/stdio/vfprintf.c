@@ -336,7 +336,9 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
     // Handle '%'
     char padding = ' ';
     int order = 0, suborder = 0;
+#ifndef __NO_FLONUM
     bool has_prec = false, alt = false;
+#endif
     bool sign = false;
     bool leftalign = false;
     bool sizez = false;
@@ -346,7 +348,9 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
     for (;;) {
       if (c == '+') sign = true;
       else if (c == '-') leftalign = true;
+#ifndef __NO_FLONUM
       else if (c == '#') alt = true;
+#endif
       else break;
       c = fmt[++i];
     }
@@ -363,7 +367,9 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
       c = fmt[++i];
     }
     if (c == '.') {
+#ifndef __NO_FLONUM
       has_prec = true;
+#endif
       c = fmt[++i];
       if (isdigit(c)) {
         do {
