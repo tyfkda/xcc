@@ -209,7 +209,10 @@ VReg *new_ir_bop(enum IrKind kind, VReg *opr1, VReg *opr2, enum VRegSize vsize) 
     }
   } while (0);
 
-  VReg *dst = reg_alloc_spawn(curra, vsize, opr1->flag & VRF_MASK);
+  int flag = opr1->flag & VRF_MASK;
+  if (kind == IR_SUB && (opr1->flag & VRF_PTR) && (opr2->flag & VRF_PTR))
+    flag &= ~VRF_PTR;
+  VReg *dst = reg_alloc_spawn(curra, vsize, flag);
   new_ir_bop_raw(kind, dst, opr1, opr2);
   return dst;
 }
@@ -245,7 +248,7 @@ IR *new_ir_bofs(FrameInfo *fi) {
   IR *ir = new_ir(IR_BOFS);
   ir->bofs.frameinfo = fi;
   ir->bofs.offset = 0;
-  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED);
+  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED | VRF_PTR);
   return ir;
 }
 
@@ -254,14 +257,14 @@ IR *new_ir_iofs(const Name *label, bool global) {
   ir->iofs.label = label;
   ir->iofs.global = global;
   ir->iofs.offset = 0;
-  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED);
+  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED | VRF_PTR);
   return ir;
 }
 
 IR *new_ir_sofs(VReg *offset) {
   IR *ir = new_ir(IR_SOFS);
   ir->opr1 = offset;
-  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED);
+  ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED | VRF_PTR);
   return ir;
 }
 

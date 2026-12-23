@@ -35,6 +35,8 @@ int to_vflag_with_storage(const Type *type, int storage) {
     flag |= VRF_FLONUM;
   if (is_unsigned(type))
     flag |= VRF_UNSIGNED;
+  if (type->kind == TY_PTR)
+    flag |= VRF_PTR;
   if (type->qualifier & TQ_VOLATILE)
     flag |= (storage & VS_REGISTER) ? (VRF_VOLATILEREG | VRF_NO_SPILL) : VRF_VOLATILE;
   return flag;
@@ -216,7 +218,8 @@ static VReg *gen_cast(Expr *expr) {
   size_t src_size = 1U << vreg->vsize;
   if (dst_size == src_size &&
       is_flonum(dst_type) == ((vreg->flag & VRF_FLONUM) != 0) &&
-      is_unsigned(dst_type) == is_unsigned(src->type))
+      is_unsigned(dst_type) == is_unsigned(src->type) &&
+      (dst_type->kind == TY_PTR) == ((vreg->flag & VRF_PTR) != 0))
     return vreg;
 
   IR *ir = new_ir_cast(vreg, to_vsize(dst_type), to_vflag(dst_type));
@@ -988,7 +991,7 @@ static VReg *gen_expr_incdec(Expr *expr) {
       is_flonum(target->type) ? gen_flonum(new_expr_flolit(target->type, NULL, 1)) :
 #endif
           new_const_vreg(type->kind == TY_PTR ? type_size(type->pa.ptrof) : 1, vsize,
-                         to_vflag(type));
+                         to_vflag(type) & ~VRF_PTR);
   VReg *after = new_ir_bop(kOpAddSub[IS_DEC(expr)], val, addend, vsize);
   if (varinfo != NULL)  new_ir_mov(varinfo->local.vreg, after);
   else                  new_ir_store(lval, 0, after);
