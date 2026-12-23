@@ -9,6 +9,7 @@
 typedef struct BB BB;
 typedef struct Name Name;
 typedef struct RegAlloc RegAlloc;
+typedef struct Type Type;
 typedef struct VarInfo VarInfo;
 typedef struct Vector Vector;
 
@@ -133,7 +134,9 @@ typedef struct {
   // Call
   const Name *label;
   VReg **args;  // [total_arg_count]
+  const Type **arg_types;  // [total_arg_count]
   FrameInfo *small_struct_result_frameinfo;
+  FrameInfo *ret_struct_frameinfo;
   int total_arg_count;
   int reg_arg_count;
   int vaarg_start;

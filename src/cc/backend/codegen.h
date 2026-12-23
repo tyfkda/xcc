@@ -59,6 +59,7 @@ typedef struct {
 int enumerate_register_params(Function *func, const int max_reg[2], RegParamInfo *args);
 
 bool gen_defun(Function *func);
+void lower_calls(FuncBackend *fnbe);
 void prepare_register_allocation(Function *func);
 void map_virtual_to_physical_registers(RegAlloc *ra);
 void detect_living_registers(RegAlloc *ra, BBContainer *bbcon);

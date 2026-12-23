@@ -25,6 +25,21 @@ static inline void assign_new_vregs(RegAlloc *ra, Vector **vreg_table, BB *bb, V
     if (ir->opr2 != NULL && !(ir->opr2->flag & (VRF_CONST | VRF_FORCEMEMORY | VRF_VOLATILEREG))) {
       ir->opr2 = vregs[ORIG_VIRT(ir->opr2)];
     }
+    if (ir->additional_operands != NULL) {
+      Vector *additional = ir->additional_operands;
+      for (int i = 0; i < additional->len; ++i) {
+        VReg *vreg = additional->data[i];
+        if (vreg != NULL && !(vreg->flag & (VRF_CONST | VRF_FORCEMEMORY | VRF_VOLATILEREG)))
+          additional->data[i] = vregs[ORIG_VIRT(vreg)];
+      }
+    }
+    if (ir->kind == IR_CALL && ir->call->args != NULL) {
+      for (int i = 0; i < ir->call->total_arg_count; ++i) {
+        VReg *vreg = ir->call->args[i];
+        if (vreg != NULL && !(vreg->flag & (VRF_CONST | VRF_FORCEMEMORY | VRF_VOLATILEREG)))
+          ir->call->args[i] = vregs[ORIG_VIRT(vreg)];
+      }
+    }
     if (ir->dst != NULL && !(ir->dst->flag & (VRF_CONST | VRF_FORCEMEMORY | VRF_VOLATILEREG))) {
       int virt = ORIG_VIRT(ir->dst);
       Vector *vt = vreg_table[virt];

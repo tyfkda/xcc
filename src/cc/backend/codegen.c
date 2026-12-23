@@ -1187,6 +1187,7 @@ static inline void gen_defun_after(Function *func) {
   curra = fnbe->ra;
 
   optimize(fnbe->ra, fnbe->bbcon);
+  lower_calls(fnbe);
 
   prepare_register_allocation(func);
   tweak_irs(fnbe);

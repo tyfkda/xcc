@@ -368,13 +368,14 @@ static VReg *gen_ternary(Expr *expr) {
 }
 
 static inline void set_call_info(IrCallInfo *call, const Name *label, bool global,
-                                 int total_arg_count, int reg_arg_count, VReg **args,
+                                 int total_arg_count, VReg **args, const Type **arg_types,
                                  int vaarg_start) {
   call->label = label;
   call->global = global;
   call->args = args;
+  call->arg_types = arg_types;
   call->total_arg_count = total_arg_count;
-  call->reg_arg_count = reg_arg_count;
+  call->reg_arg_count = 0;
   call->vaarg_start = vaarg_start;
 }
 
@@ -394,39 +395,42 @@ typedef struct {
 typedef struct {
   VarInfo *ret_varinfo;
   VReg **arg_vregs;
+  const Type **arg_types;
+  bool ret_small_struct;
+} FuncallWork;
+
+typedef struct {
+  FrameInfo *ret_struct_frameinfo;
   ssize_t offset;
   int arg_start;
   int stack_arg_count;
   int reg_arg_count[2];  // [0]=gp-reg, [1]=fp-reg
-  bool ret_small_struct;
 
   // Register arguments.
   int regarg[2];  // [0]=gp-reg, [1]=fp-reg
-} FuncallWork;
+} LowerCallWork;
 
-static inline ArgInfo *collect_funargs(const Type *functype, Vector *args, FuncallWork *work,
+static inline ArgInfo *collect_funargs(const IrCallInfo *callinfo, LowerCallWork *work,
                                        ArgInfo *arg_infos) {
   ssize_t offset = 0;
   int stack_arg_count = 0;
   int reg_arg_count[2] = {0, 0};
-  const int arg_count = args->len;
+  const int arg_count = callinfo->total_arg_count;
 
   int reg_index[2] = {work->arg_start, 0};  // [0]=gp-reg, [1]=fp-reg
 
   // Check stack arguments.
-  int vaarg_start = functype->func.vaargs && functype->func.params != NULL
-      ? functype->func.params->len : INT_MAX;
+  int vaarg_start = callinfo->vaarg_start >= 0 ? callinfo->vaarg_start : INT_MAX;
   for (int i = 0; i < arg_count; ++i) {
     ArgInfo *p = &arg_infos[i];
     p->reg_index = -1;
     p->offset = -1;
-    Expr *arg = args->data[i];
-    const Type *arg_type = arg->type;
+    const Type *arg_type = callinfo->arg_types[i];
     assert(arg_type->kind != TY_ARRAY);
 #if STRUCT_ARG_AS_POINTER
     p->indirect_offset = -1;
     if (is_stack_param(arg_type) && !is_small_struct(arg_type))
-      arg_type = ptrof(arg->type);
+      arg_type = ptrof((Type*)arg_type);
 #endif
     p->size = type_size(arg_type);
     if (is_flonum(arg_type))
@@ -477,8 +481,7 @@ static inline ArgInfo *collect_funargs(const Type *functype, Vector *args, Funca
 
 #if STRUCT_ARG_AS_POINTER
   for (int i = 0; i < arg_count; ++i) {
-    Expr *arg = args->data[i];
-    const Type *arg_type = arg->type;
+    const Type *arg_type = callinfo->arg_types[i];
     if (!(is_stack_param(arg_type) && !is_small_struct(arg_type)))
       continue;
     ArgInfo *p = &arg_infos[i];
@@ -495,22 +498,20 @@ static inline ArgInfo *collect_funargs(const Type *functype, Vector *args, Funca
 }
 
 #if STRUCT_ARG_AS_POINTER
-static inline VReg *gen_funarg_struct_pointer(
-    Expr *arg, const ArgInfo *arg_info, bool prepare_struct, FuncallWork *work) {
-  const Type *type = arg->type;
+static inline void lower_funarg_struct_pointer(
+    VReg *vreg, const Type *type, const ArgInfo *arg_info, bool prepare_struct, LowerCallWork *work) {
   assert(is_stack_param(type));
   VReg *dst = new_ir_sofs(new_const_vreg(arg_info->indirect_offset, VRegSize8, VRF_UNSIGNED))->dst;
   if (prepare_struct) {
-    VReg *vreg = gen_expr(arg);
     gen_memcpy(type, dst, vreg);
-    return vreg;
+    return;
   }
 
   if (arg_info->offset < 0) {
     int regarg = ++work->regarg[GPREG];
     int index = work->reg_arg_count[GPREG] - regarg;
 #if !EXTRA_RETURN_STRUCT_REGISTER
-    if (work->ret_varinfo != NULL && !work->ret_small_struct)
+    if (work->ret_struct_frameinfo != NULL)
       ++index;
 #endif
     assert(0 <= index && index < kArchSetting.max_reg_args[GPREG]);
@@ -519,16 +520,14 @@ static inline VReg *gen_funarg_struct_pointer(
     ssize_t offset = arg_info->offset;
     VReg *dst2 = new_ir_sofs(new_const_vreg(offset, VRegSize8, VRF_UNSIGNED))->dst;
     new_ir_store(dst2, 0, dst);
-    dst = NULL;
   }
-  return dst;
 }
 #endif
 
-static inline void gen_funarg_small_struct(Expr *arg, VReg *vreg, FuncallWork *work) {
+static inline void lower_funarg_small_struct(const Type *type, VReg *vreg, LowerCallWork *work) {
   const enum VRegSize kMaxVSize = VRegSize8;  // TODO: Max
   const size_t kMaxSize = 1U << kMaxVSize;
-  size_t size = type_size(arg->type);
+  size_t size = type_size(type);
   if (size == 0)
     return;
   int n = (size + (kMaxSize - 1)) / kMaxSize;
@@ -546,32 +545,29 @@ static inline void gen_funarg_small_struct(Expr *arg, VReg *vreg, FuncallWork *w
   work->regarg[GPREG] += n;
 }
 
-static inline VReg *gen_funarg_stack(Expr *arg, const ArgInfo *arg_info) {
-  VReg *vreg = gen_expr(arg);
+static inline void lower_funarg_stack(VReg *vreg, const Type *type, const ArgInfo *arg_info) {
   ssize_t offset = arg_info->offset;
   VReg *dst = new_ir_sofs(new_const_vreg(offset, VRegSize8, 0))->dst;
-  const Type *type = arg->type;
   if (is_prim_type(type)) {
     new_ir_store(dst, 0, vreg);
   } else {
     gen_memcpy(type, dst, vreg);
   }
-  return dst;
 }
 
-static inline VReg *gen_funarg_reg(Expr *arg, const ArgInfo *arg_info, FuncallWork *work) {
-  VReg *vreg = gen_expr(arg);
-  if (arg->type->kind == TY_STRUCT) {
-    assert(is_small_struct(arg->type));
-    gen_funarg_small_struct(arg, vreg, work);
-    return NULL;
+static inline void lower_funarg_reg(VReg *vreg, const Type *type, const ArgInfo *arg_info,
+                                    LowerCallWork *work) {
+  if (type->kind == TY_STRUCT) {
+    assert(is_small_struct(type));
+    lower_funarg_small_struct(type, vreg, work);
+    return;
   }
 
   bool is_flo = (arg_info->flag & (ARGF_FLONUM | ARGF_FP_AS_GP)) == ARGF_FLONUM;
   int regarg = ++work->regarg[is_flo];
   int index = work->reg_arg_count[is_flo] - regarg;
 #if !EXTRA_RETURN_STRUCT_REGISTER
-  if (!is_flo && work->ret_varinfo != NULL && !work->ret_small_struct)
+  if (!is_flo && work->ret_struct_frameinfo != NULL)
     ++index;
 #endif
   assert(index < kArchSetting.max_reg_args[is_flo]);
@@ -582,35 +578,124 @@ static inline VReg *gen_funarg_reg(Expr *arg, const ArgInfo *arg_info, FuncallWo
   if (!is_flo && (arg_info->flag & ARGF_FP_AS_GP))
     ir->pusharg.fp_as_gp = true;
 #endif
-  return vreg;
 }
 
-static inline VReg *gen_funarg(
-    Expr *arg, const ArgInfo *arg_info, bool prepare_struct, FuncallWork *work) {
+static inline void lower_funarg(
+    VReg *vreg, const Type *type, const ArgInfo *arg_info, bool prepare_struct,
+    LowerCallWork *work) {
 #if STRUCT_ARG_AS_POINTER
-  if (arg_info->indirect_offset >= 0)
-    return gen_funarg_struct_pointer(arg, arg_info, prepare_struct, work);
+  if (arg_info->indirect_offset >= 0) {
+    lower_funarg_struct_pointer(vreg, type, arg_info, prepare_struct, work);
+    return;
+  }
 #endif
 
   if ((arg_info->offset >= 0) == prepare_struct) {
-    return prepare_struct ? gen_funarg_stack(arg, arg_info)
-                          : gen_funarg_reg(arg, arg_info, work);
+    if (prepare_struct)
+      lower_funarg_stack(vreg, type, arg_info);
+    else
+      lower_funarg_reg(vreg, type, arg_info, work);
   }
-  return NULL;
+}
+
+void lower_calls(FuncBackend *fnbe) {
+  BBContainer *bbcon = fnbe->bbcon;
+  bool added_bb = false;
+
+  for (int ibb = 0; ibb < bbcon->len; ++ibb) {
+    BB *bb = bbcon->data[ibb];
+    for (int iir = 0; iir < bb->irs->len; ++iir) {
+      IR *call_ir = bb->irs->data[iir];
+      if (call_ir->kind != IR_CALL)
+        continue;
+
+      IrCallInfo *callinfo = call_ir->call;
+      const int arg_count = callinfo->total_arg_count;
+
+      LowerCallWork work;
+      work.ret_struct_frameinfo = callinfo->ret_struct_frameinfo;
+      work.offset = 0;
+      work.arg_start = 0;
+      work.stack_arg_count = 0;
+      work.reg_arg_count[GPREG] = work.reg_arg_count[FPREG] = 0;
+#if !EXTRA_RETURN_STRUCT_REGISTER
+      work.arg_start = work.ret_struct_frameinfo != NULL ? 1 : 0;
+#endif
+
+      ArgInfo *arg_infos = arg_count > 0 ? ALLOCA(sizeof(*arg_infos) * arg_count) : NULL;
+      if (arg_count > 0)
+        memset(arg_infos, 0x00, sizeof(*arg_infos) * arg_count);
+      collect_funargs(callinfo, &work, arg_infos);
+
+      // Save tail IRs after IR_CALL.
+      int tail_len = bb->irs->len - (iir + 1);
+      IR **tail_irs = tail_len > 0 ? ALLOCA(sizeof(*tail_irs) * tail_len) : NULL;
+      for (int k = 0; k < tail_len; ++k)
+        tail_irs[k] = bb->irs->data[iir + 1 + k];
+      bb->irs->len = iir;
+
+      BB *orig_next = bb->next;
+      int orig_bb_count = bbcon->len;
+      curbb = bb;
+
+      for (int pass = 0; pass < 2; ++pass) {
+        bool prepare_struct = pass == 0;
+        work.regarg[GPREG] = work.regarg[FPREG] = 0;
+        for (int j = arg_count; --j >= 0; ) {
+          lower_funarg(callinfo->args[j], callinfo->arg_types[j], &arg_infos[j],
+                       prepare_struct, &work);
+        }
+      }
+
+      if (work.ret_struct_frameinfo != NULL) {
+        VReg *dst = new_ir_bofs(work.ret_struct_frameinfo)->dst;
+#if EXTRA_RETURN_STRUCT_REGISTER
+        new_ir_pusharg(dst, kArchSetting.max_reg_args[GPREG]);
+#else
+        new_ir_pusharg(dst, 0);
+#endif
+      }
+
+      int ret_count = work.ret_struct_frameinfo != NULL ? 1 : 0;
+      callinfo->stack_args_size = work.offset;
+      callinfo->arg_count = arg_count - work.stack_arg_count;
+      callinfo->reg_arg_count = work.reg_arg_count[GPREG] + work.reg_arg_count[FPREG] + ret_count;
+      call_ir->additional_operands = NULL;
+
+      int new_call_iir = curbb->irs->len;
+      vec_push(curbb->irs, call_ir);
+      for (int k = 0; k < tail_len; ++k)
+        vec_push(curbb->irs, tail_irs[k]);
+
+      if (curbb != bb) {
+        curbb->next = orig_next;
+        int new_bb_count = bbcon->len - orig_bb_count;
+        assert(new_bb_count > 0);
+        BB **new_bbs = ALLOCA(sizeof(*new_bbs) * new_bb_count);
+        for (int k = 0; k < new_bb_count; ++k)
+          new_bbs[k] = bbcon->data[orig_bb_count + k];
+        memmove(&bbcon->data[ibb + 1 + new_bb_count], &bbcon->data[ibb + 1],
+                sizeof(void*) * (orig_bb_count - (ibb + 1)));
+        for (int k = 0; k < new_bb_count; ++k)
+          bbcon->data[ibb + 1 + k] = new_bbs[k];
+        ibb += new_bb_count;
+        bb = curbb;
+        added_bb = true;
+      }
+      iir = new_call_iir;
+    }
+  }
+
+  curbb = NULL;
+  if (added_bb)
+    detect_from_bbs(bbcon);
 }
 
 static inline void gen_funargs(Expr *expr, FuncallWork *work) {
   work->ret_varinfo = NULL;
   work->arg_vregs = NULL;
-  work->offset = 0;
-  work->arg_start = 0;
-  work->stack_arg_count = 0;
+  work->arg_types = NULL;
   work->ret_small_struct = is_small_struct(expr->type);
-  work->reg_arg_count[GPREG] = work->reg_arg_count[FPREG] = 0;
-
-  Expr *func = expr->funcall.func;
-  const Type *functype = get_callee_type(func->type);
-  assert(functype != NULL);
 
   VarInfo *ret_varinfo = NULL;  // Return value is on the stack?
   if (expr->type->kind == TY_STRUCT) {
@@ -624,39 +709,24 @@ static inline void gen_funargs(Expr *expr, FuncallWork *work) {
   }
   work->ret_varinfo = ret_varinfo;
 
-#if !EXTRA_RETURN_STRUCT_REGISTER
-  work->arg_start = ret_varinfo != NULL && !work->ret_small_struct ? 1 : 0;
-#endif
-  ArgInfo *arg_infos = ALLOCA(sizeof(*arg_infos) * expr->funcall.args->len);
-  memset(arg_infos, 0x00, sizeof(*arg_infos) * expr->funcall.args->len);
-  collect_funargs(functype, expr->funcall.args, work, arg_infos);
-
   Vector *args = expr->funcall.args;
   const int arg_count = args->len;
-  int total_arg_count = arg_count + (ret_varinfo != NULL ? 1 : 0);
-  VReg **arg_vregs = total_arg_count == 0 ? NULL
-                                          : calloc_or_die(total_arg_count * sizeof(*arg_vregs));
+  VReg **arg_vregs = arg_count == 0 ? NULL : calloc_or_die(arg_count * sizeof(*arg_vregs));
+  const Type **arg_types = arg_count == 0 ? NULL : calloc_or_die(arg_count * sizeof(*arg_types));
   work->arg_vregs = arg_vregs;
+  work->arg_types = arg_types;
 
-  for (int i = 0; i < 2; ++i) {  // Put struct argument onto stack frame first, then handle rest.
-    bool prepare_struct = i == 0;
-    work->regarg[GPREG] = work->regarg[FPREG] = 0;
-    for (int j = args->len; --j >= 0; ) {
-      Expr *arg = args->data[j];
-      VReg *vreg = gen_funarg(arg, &arg_infos[j], prepare_struct, work);
-      arg_vregs[j + work->arg_start] = vreg;
+  for (int j = arg_count; --j >= 0; ) {
+    Expr *arg = args->data[j];
+    VReg *vreg = gen_expr(arg);
+    if (j > 0 && is_prim_type(arg->type) && !(vreg->flag & VRF_CONST)) {
+      // Snapshot mutable vreg so subsequent argument evaluations cannot clobber it.
+      VReg *tmp = add_new_vreg(arg->type);
+      new_ir_mov(tmp, vreg);
+      vreg = tmp;
     }
-  }
-
-  if (ret_varinfo != NULL && !work->ret_small_struct) {
-    VReg *dst = new_ir_bofs(ret_varinfo->local.frameinfo)->dst;
-#if EXTRA_RETURN_STRUCT_REGISTER
-    new_ir_pusharg(dst, kArchSetting.max_reg_args[GPREG]);
-    arg_vregs[total_arg_count - 1] = dst;
-#else
-    new_ir_pusharg(dst, 0);
-    arg_vregs[0] = dst;
-#endif
+    arg_vregs[j] = vreg;
+    arg_types[j] = arg->type;
   }
 }
 
@@ -676,14 +746,22 @@ static inline VReg *gen_funcall_sub(Expr *expr, FuncallWork *work) {
 
   int arg_count = expr->funcall.args->len;
   IrCallInfo *callinfo = calloc_or_die(sizeof(*callinfo));
-  callinfo->stack_args_size = work->offset;
-  callinfo->arg_count = arg_count - work->stack_arg_count;
+  callinfo->stack_args_size = 0;
+  callinfo->arg_count = arg_count;
   callinfo->living_pregs = 0;
   callinfo->caller_saves = NULL;
-  if (work->ret_small_struct && type_size(expr->type) > 0) {
-    assert(ret_varinfo != NULL && is_local_storage(ret_varinfo));
-    assert(ret_varinfo->local.frameinfo->size == type_size(expr->type));
-    callinfo->small_struct_result_frameinfo = ret_varinfo->local.frameinfo;
+  callinfo->small_struct_result_frameinfo = NULL;
+  callinfo->ret_struct_frameinfo = NULL;
+  if (ret_varinfo != NULL) {
+    if (work->ret_small_struct) {
+      if (type_size(expr->type) > 0) {
+        assert(is_local_storage(ret_varinfo));
+        assert(ret_varinfo->local.frameinfo->size == type_size(expr->type));
+        callinfo->small_struct_result_frameinfo = ret_varinfo->local.frameinfo;
+      }
+    } else {
+      callinfo->ret_struct_frameinfo = ret_varinfo->local.frameinfo;
+    }
   }
 
   VReg *dst = NULL;
@@ -701,14 +779,19 @@ static inline VReg *gen_funcall_sub(Expr *expr, FuncallWork *work) {
     freg = gen_expr(func);
 
   const Type *functype = get_callee_type(func->type);
-  int ret_count = ret_varinfo != NULL ? 1 : 0;
-  int total_arg_count = arg_count + ret_count;
   int vaarg_start = !functype->func.vaargs || functype->func.params == NULL ? -1 :
-      functype->func.params->len + ret_count;
-  set_call_info(callinfo, funcname, global, total_arg_count,
-                work->reg_arg_count[GPREG] + work->reg_arg_count[FPREG] + ret_count,
-                work->arg_vregs, vaarg_start);
+      functype->func.params->len;
+  set_call_info(callinfo, funcname, global, arg_count, work->arg_vregs, work->arg_types,
+                vaarg_start);
   IR *call = new_ir_call(callinfo, dst, freg);
+  if (arg_count > 0) {
+    Vector *additional = new_vector();
+    for (int i = 0; i < arg_count; ++i) {
+      if (work->arg_vregs[i] != NULL)
+        vec_push(additional, work->arg_vregs[i]);
+    }
+    call->additional_operands = additional;
+  }
 
   FuncallInfo *fcinfo = calloc_or_die(sizeof(*fcinfo));
   fcinfo->call = call;
@@ -728,8 +811,7 @@ static inline VReg *gen_funcall_sub(Expr *expr, FuncallWork *work) {
     }
 #if EXTRA_RETURN_STRUCT_REGISTER
     else {
-      assert(total_arg_count > 0);
-      dst = work->arg_vregs[total_arg_count - 1];
+      dst = new_ir_bofs(ret_varinfo->local.frameinfo)->dst;
     }
 #endif
   }
