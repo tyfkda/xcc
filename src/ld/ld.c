@@ -307,7 +307,7 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
   case R_RISCV_CALL:
     {
       int64_t offset = work->address - work->pc;
-      assert(offset < (1L << 19) && offset >= -(1L << 19));  // TODO
+      assert(offset < (1L << 20) && offset >= -(1L << 20) && (offset & 1) == 0);
       *(uint32_t*)work->p = W_JAL(RA, offset);
     }
     break;
@@ -383,7 +383,7 @@ static inline bool resolve_rela_element(const ResolveRelaWork *work, int j, Elf6
   case R_RISCV_JAL:
     {
       int64_t offset = work->address - work->pc;
-      assert(offset < (1L << 19) && offset >= -(1L << 19));
+      assert(offset < (1L << 20) && offset >= -(1L << 20) && (offset & 1) == 0);
 
       uint32_t *q = (uint32_t*)work->p;
       assert((*q & 0x0000007f) == 0x6f);  // jal
