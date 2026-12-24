@@ -221,15 +221,21 @@ static const char *get_label_end(ParseInfo *parser) {
       ++p;
       if (c == '"')
         break;
-      if (c == '\\')
+      if (c == '\\') {
+        if (*p == '\0') {
+          parse_error(parser, "string not closed");
+          break;
+        }
         ++p;
+      }
     }
-    start += 2;
-  } else {
+    if (p <= start + 2)
+      parse_error(parser, "empty label");
+  } else if (*p != '\0') {
     const unsigned char *q = (const unsigned char*)p;
     int ucc = 0;
-    for (;;) {
-      int uc = *++q;
+    for (;; ++q) {
+      int uc = *q;
       if (ucc > 0) {
         if (!isutf8follow(uc)) {
           parse_error(parser, "illegal byte sequence");
@@ -245,8 +251,6 @@ static const char *get_label_end(ParseInfo *parser) {
     }
     p = (const char*)q;
   }
-  if (p <= start)
-    parse_error(parser, "empty label");
   return p;
 }
 

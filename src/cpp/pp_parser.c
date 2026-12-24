@@ -110,9 +110,9 @@ static PpResult parse_defined(const Token *token) {
   UNUSED(token);
   bool lpar = pp_match(TK_LPAR) != NULL;
 
-  const char *start = skip_whitespaces(get_lex_p());
-  const char *end = read_ident(start);
-  if (end == NULL) {
+  const char *start = get_lex_p(), *end;
+  if (start == NULL ||
+      (end = read_ident(start = skip_whitespaces(start)), end == NULL)) {
     lex_error(start, "ident expected");
   }
 

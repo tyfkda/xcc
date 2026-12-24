@@ -377,7 +377,7 @@ static void handle_pragma(const char **pp, const char *filename) {
   const char *p = *pp;
   const char *begin = p;
   const char *end = read_ident(p);
-  if ((end - begin) == 4 && strncmp(begin, "once", 4) == 0) {
+  if (end != NULL && (end - begin) == 4 && strncmp(begin, "once", 4) == 0) {
     if (!registered_pragma_once(filename))
       register_pragma_once(filename);
     *pp = end;
@@ -394,7 +394,8 @@ static void handle_line_directive(const char **pp, Stream *stream) {
   PpResult num;
   {
     FILE *memfp = fmemopen(expanded, size, "r");
-    assert(memfp != NULL);
+    if (memfp == NULL)
+      pp_parse_error(NULL, "line number expected");
 
     Stream tmp_stream;
     tmp_stream.fp = memfp;
@@ -555,7 +556,8 @@ static const char *find_double_quote_end(const char *p) {
     case '"':
       return p;
     case '\\':
-      ++p;
+      if (*p != '\0')
+        ++p;
       break;
     default:
       break;
@@ -626,7 +628,7 @@ static bool handle_ifdef(const char **pp) {
   const char *end = read_ident(p);
   *pp = end;
   if (end == NULL)
-    error("ident expected");
+    pp_parse_error(NULL, "ident expected");
   const Name *name = alloc_name(begin, end, false);
   return macro_get(name) != NULL;
 }
@@ -639,7 +641,8 @@ static bool handle_if(const char **pp, Stream *stream) {
   PpResult result;
   {
     FILE *memfp = fmemopen(expanded, size, "r");
-    assert(memfp != NULL);
+    if (memfp == NULL)
+      pp_parse_error(NULL, "expression expected");
 
     Stream tmp_stream;
     tmp_stream.fp = memfp;

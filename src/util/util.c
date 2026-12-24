@@ -81,7 +81,7 @@ void *read_or_die(FILE *fp, void *buf, long offset, size_t size, const char *msg
   if (buf == NULL)
     buf = malloc_or_die(size);
   if ((offset >= 0 && fseek(fp, offset, SEEK_SET) != 0) || fread(buf, 1, size, fp) != size)
-    error(msg);
+    error("%s", msg);
   return buf;
 }
 
