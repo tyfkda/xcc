@@ -384,7 +384,7 @@ static const ParseRule *get_rule(enum TokenKind kind) {
   static const ParseRule kRules[] = {
     [TK_LPAR]          = {grouping},
 
-    [TK_MUL]           = {unary,    binary,    PREC_FACTOR},
+    [TK_MUL]           = {NULL,     binary,    PREC_FACTOR},
     [TK_DIV]           = {NULL,     binary,    PREC_FACTOR},
     [TK_MOD]           = {NULL,     binary,    PREC_FACTOR},
 
@@ -402,7 +402,7 @@ static const ParseRule *get_rule(enum TokenKind kind) {
     [TK_EQ]            = {NULL,     binary,    PREC_EQ},
     [TK_NE]            = {NULL,     binary,    PREC_EQ},
 
-    [TK_AND]           = {unary,    binary,    PREC_BITAND},
+    [TK_AND]           = {NULL,     binary,    PREC_BITAND},
     [TK_HAT]           = {NULL,     binary,    PREC_BITXOR},
     [TK_OR]            = {NULL,     binary,    PREC_BITOR},
 
@@ -417,7 +417,7 @@ static const ParseRule *get_rule(enum TokenKind kind) {
     [TK_TILDA]         = {unary},
 
     [TK_INTLIT]        = {literal},
-    [TK_STR]           = {literal},
+    [TK_STR]           = {NULL},
     [TK_FLOATLIT]      = {literal},
 
     [TK_IDENT]         = {variable},
