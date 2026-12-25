@@ -45,7 +45,7 @@
 #define __NR_fstat   80
 #define __NR_lseek   62
 #define __NR_brk     214
-//#define __NR_ioctl   16
+#define __NR_ioctl   29
 #define __NR_pipe2    59
 #define __NR_dup     23
 #define __NR_dup3    24
@@ -85,6 +85,7 @@
 #define __NR_exit_group  94
 #define __NR_kill      129
 #define __NR_brk       214
+#define __NR_ioctl   29
 #define __NR_pipe2    59
 #define __NR_clone     220
 #define __NR_clone3    435
