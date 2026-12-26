@@ -230,10 +230,8 @@ static int parse_label_postfix(ParseInfo *parser) {
   } const kPostfixes[] = {
     {"@page", LF_PAGE},
     {"@pageoff", LF_PAGEOFF},
-# if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
     {"@gotpage", LF_PAGE | LF_GOT},
     {"@gotpageoff", LF_PAGEOFF | LF_GOT},
-# endif
   };
   const char *p = parser->p;
   for (size_t i = 0; i < ARRAY_SIZE(kPostfixes); ++i) {

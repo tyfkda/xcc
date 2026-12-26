@@ -9,12 +9,12 @@
 
 #include "table.h"
 
-#ifndef ELF_NOT_SUPPORTED
-#ifdef __APPLE__
-#include "../../include/elf.h"
-#else
-#include <elf.h>
-#endif
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
+# ifdef __APPLE__
+#  include "../../include/elf.h"
+# else
+#  include <elf.h>
+# endif
 #endif
 
 // String table.
@@ -42,9 +42,10 @@ typedef struct {
 void symtab_init(Symtab *symtab);
 int symtab_find(Symtab *symtab, const Name *name);
 void *symtab_add(Symtab *symtab, const Name *name);
-void symtab_concat(Symtab *dest, Symtab *src);
 
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 // ELF.
 void out_elf_header(FILE *fp, uintptr_t entry, int phnum, int shnum, int flags, uintptr_t shoff);
 void out_program_header(FILE *fp, uintptr_t offset, uintptr_t vaddr, size_t filesz, size_t memsz,
                         int flags);
+#endif

@@ -1,4 +1,6 @@
 #include "../config.h"
+
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 #include "elfobj.h"
 
 #include <assert.h>
@@ -153,3 +155,4 @@ Elf64_Sym *elfobj_find_symbol(ElfObj *elfobj, const Name *name) {
   Elf64_Sym *sym = table_get(elfobj->symbol_table, name);
   return (sym != NULL && sym->st_shndx != SHN_UNDEF) ? sym : NULL;
 }
+#endif

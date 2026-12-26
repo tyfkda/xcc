@@ -1,6 +1,6 @@
 #include "../config.h"
 
-#if XCC_TARGET_PLATFORM != XCC_PLATFORM_APPLE
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 #include <assert.h>
 #include <stdint.h>  // uint64_t
 #include <stdio.h>
@@ -19,6 +19,25 @@ bool isa_zbb = false;
 #endif
 
 //
+
+static void concat_symtab(Symtab *dest, Symtab *src) {
+  int n = src->count;
+  const Name **names = alloca(sizeof(*names) * n);
+  const Name *name;
+  intptr_t index;
+  for (int it = 0; (it = table_iterate(&src->indices, it, &name, (void**)&index)) != -1; ) {
+    assert(index < n);
+    names[index] = name;
+  }
+  Elf64_Sym *buf = src->buf;
+  for (int i = 0; i < n; ++i) {
+    const Name *name = names[i];
+    Elf64_Sym *p = symtab_add(dest, name);
+    Elf64_Word st_name_bak = p->st_name;
+    memcpy(p, &buf[i], sizeof(*p));
+    p->st_name = st_name_bak;
+  }
+}
 
 static int construct_symtab(Symtab *symtab, Vector *sections, Table *label_table) {
   symtab_init(symtab);
@@ -93,8 +112,8 @@ static int construct_symtab(Symtab *symtab, Vector *sections, Table *label_table
 
   int local_symbol_count = symtab->count;
   // Append global symbols after locals;
-  symtab_concat(symtab, &symtab_weak);
-  symtab_concat(symtab, &symtab_global);
+  concat_symtab(symtab, &symtab_weak);
+  concat_symtab(symtab, &symtab_global);
 
   return local_symbol_count;
 }

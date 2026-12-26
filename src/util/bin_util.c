@@ -86,28 +86,9 @@ void *symtab_add(Symtab *symtab, const Name *name) {
   return sym;
 }
 
-void symtab_concat(Symtab *dest, Symtab *src) {
-  int n = src->count;
-  const Name **names = alloca(sizeof(*names) * n);
-  const Name *name;
-  intptr_t index;
-  for (int it = 0; (it = table_iterate(&src->indices, it, &name, (void**)&index)) != -1; ) {
-    assert(index < n);
-    names[index] = name;
-  }
-  Elf64_Sym *buf = src->buf;
-  for (int i = 0; i < n; ++i) {
-    const Name *name = names[i];
-    Elf64_Sym *p = symtab_add(dest, name);
-    Elf64_Word st_name_bak = p->st_name;
-    memcpy(p, &buf[i], sizeof(*p));
-    p->st_name = st_name_bak;
-  }
-}
-
 // ELF.
 
-#ifndef ELF_NOT_SUPPORTED
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 void out_elf_header(FILE *fp, uintptr_t entry, int phnum, int shnum, int flags, uintptr_t shoff) {
   Elf64_Ehdr ehdr = {
     .e_ident     = { ELFMAG0, ELFMAG1, ELFMAG2 ,ELFMAG3,
@@ -145,4 +126,4 @@ void out_program_header(FILE *fp, uintptr_t offset, uintptr_t vaddr, size_t file
 
   fwrite(&phdr, sizeof(Elf64_Phdr), 1, fp);
 }
-#endif  // !ELF_NOT_SUPPORTED
+#endif  // POSIX

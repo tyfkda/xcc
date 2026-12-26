@@ -327,15 +327,8 @@ static inline void construct_load_commands(
     Work *work, uint64_t symbol_start_off, int section_count) {
   work->header = (struct mach_header_64){
     .magic = MH_MAGIC_64,
-#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
-    .cputype = CPU_TYPE_ARM64,
-    .cpusubtype = CPU_SUBTYPE_ARM_ALL,
-#elif XCC_TARGET_ARCH == XCC_ARCH_X64
-    .cputype = CPU_TYPE_X86_64,
-    .cpusubtype = CPU_SUBTYPE_X86_ALL,
-#else
-# error "Unsupported architecture"
-#endif
+    .cputype = CPU_TYPE,
+    .cpusubtype = CPU_SUBTYPE,
     .filetype = MH_OBJECT,
     .ncmds = 4,
     .sizeofcmds = work->size_of_cmds,
