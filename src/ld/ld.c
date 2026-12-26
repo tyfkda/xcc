@@ -925,7 +925,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
     fwrite(&shdr, sizeof(shdr), 1, fp);
   }
 
-  fclose(fp);
+  if (ofn != NULL)
+    fclose(fp);
 
   return true;
 }
