@@ -13,14 +13,17 @@ jobs:
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     steps:
     - uses: actions/checkout@v6
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
     - name: Setup Node.js
       uses: actions/setup-node@v6
       with:
         node-version: 24.x
+        cache: 'pnpm'
+    - name: Install packages
+      run: pnpm install --frozen-lockfile
     - name: Setup llvm-ar
       run: sudo apt install llvm-dev
-    - name: Install NPM packages
-      run: npm ci
     - name: Build release
       run: make release-wcc
     - name: Upload artifact

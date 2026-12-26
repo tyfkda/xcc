@@ -74,13 +74,13 @@ Compile C to WebAssembly/WASI binary.
 
 #### Requirements
 
-  * node.js, npm
+  * node.js, pnpm
   * `llvm-ar`
 
 #### Set up
 
 ```sh
-$ npm ci
+$ pnpm install --frozen-lockfile
 ```
 
 #### Build

@@ -16,10 +16,13 @@ jobs:
 
     steps:
     - uses: actions/checkout@v6
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
     - name: Setup Node.js
       uses: actions/setup-node@v6
       with:
         node-version: 24.x
+        cache: 'pnpm'
 
     - name: make xcc
       run: make -j8 all
@@ -33,7 +36,7 @@ jobs:
 
     - name: setup
       run: |
-        npm ci
+        pnpm install --frozen-lockfile
         sudo apt update && sudo apt install llvm-dev
     - name: make wcc
       run: make -j8 wcc

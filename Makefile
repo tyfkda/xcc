@@ -327,11 +327,11 @@ assets:	$(ASSETS_DIR)/wccfiles.zip
 
 $(ASSETS_DIR)/wccfiles.zip:	$(WCC_DIR)/www/lib_list.json wcc-gen2
 	@mkdir -p $(ASSETS_DIR)
-	npx ts-node tool/pack_libs.js $(WCC_DIR)/www/lib_list.json $@
+	pnpm exec ts-node tool/pack_libs.js $(WCC_DIR)/www/lib_list.json $@
 
 .PHONY: release-wcc
 release-wcc:	assets
-	npm run release
+	pnpm run release
 
 
 ### Debug
