@@ -13,6 +13,15 @@
 #include <mach-o/fixup-chains.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <mach-o/reloc.h>
+
+#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
+#include <mach-o/arm64/reloc.h>
+#elif XCC_TARGET_ARCH == XCC_ARCH_X64
+#include <mach-o/x86_64/reloc.h>
+#else
+#error "Unsupported architecture"
+#endif
 
 #include "codesign.h"
 #include "machoobj.h"
@@ -20,6 +29,20 @@
 #include "util.h"
 
 #define BASE_VMADDR  0x100000000ULL
+
+#if !defined(__NO_BITFIELD) || !defined(__XCC)
+#define RELOC_SYMBOLNUM(rel)  ((rel)->r_symbolnum)
+#define RELOC_LENGTH(rel)     ((rel)->r_length)
+#define RELOC_EXTERN(rel)     ((rel)->r_extern)
+#define RELOC_TYPE(rel)       ((rel)->r_type)
+#define SET_DYLD_CHAINED_IMPORT(imp, ord, weak, off)  do { (imp)->lib_ordinal = (ord); (imp)->weak_import = (weak); (imp)->name_offset = (off);   } while (0)
+#else
+#define RELOC_SYMBOLNUM(rel)  ((rel)->r_pack & ((1U << 24) - 1U))
+#define RELOC_LENGTH(rel)     (((rel)->r_pack >> 25) & 3U)
+#define RELOC_EXTERN(rel)     (((rel)->r_pack >> 27) & 1U)
+#define RELOC_TYPE(rel)       (((rel)->r_pack >> 28) & 0x0fU)
+#define SET_DYLD_CHAINED_IMPORT(imp, ord, weak, off)  do { (imp)->pack = (((uint32_t)(ord) & 0xffU) | (((uint32_t)(weak) & 1U) << 8) | (((uint32_t)(off) & ((1U << 23) - 1U)) << 9));   } while (0)
+#endif
 
 static const char kDylinkerPath[] = "/usr/lib/dyld";
 static const char kLibSystemPath[] = "/usr/lib/libSystem.B.dylib";
@@ -69,6 +92,8 @@ static inline size_t calc_load_commands_size(int n_text_sects, int n_data_const_
 
 enum OutSecKind {
   OSEC_TEXT,
+  OSEC_CONST,
+  OSEC_DATA,
   OSEC_COUNT,
 };
 
@@ -91,8 +116,9 @@ static inline enum OutSecKind classify_section(const struct section_64 *sec) {
         (sec->flags & S_ATTR_PURE_INSTRUCTIONS) != 0)
       return OSEC_TEXT;
   }
-assert(false);
-  return OSEC_TEXT;
+  if (strncmp(sec->sectname, "__const", sizeof(sec->sectname)) == 0)
+    return OSEC_CONST;
+  return OSEC_DATA;
 }
 
 static uint64_t layout_out_section(OutSection *os, uint64_t address) {
@@ -134,7 +160,12 @@ typedef struct {
 
   // Segment layout info
   SegmentLayout text_layout;
+  SegmentLayout data_const_layout;
+  SegmentLayout data_layout;
   SegmentLayout linkedit_layout;
+  int seg_idx_data_const;
+  int seg_idx_data;
+  int seg_count;
 } LinkEditor;
 
 void ld_init(LinkEditor *ld, int nfiles) {
@@ -142,6 +173,9 @@ void ld_init(LinkEditor *ld, int nfiles) {
   ld->files = calloc_or_die(sizeof(*ld->files) * nfiles);
   ld->nfiles = nfiles;
   ld->symbol_table = alloc_table();
+  ld->seg_idx_data_const = -1;
+  ld->seg_idx_data = -1;
+  ld->seg_count = 0;
 
   // Initialize output sections.
   static const struct {
@@ -154,6 +188,12 @@ void ld_init(LinkEditor *ld, int nfiles) {
     [OSEC_TEXT] = {
       SEG_TEXT, SECT_TEXT,
       S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS, 0, 4,
+    },
+    [OSEC_CONST] = {
+      "__DATA_CONST", "__const", S_REGULAR, 0, 8,
+    },
+    [OSEC_DATA] = {
+      SEG_DATA, SECT_DATA, S_REGULAR, 0, 8,
     },
   };
 
@@ -264,8 +304,13 @@ static void ld_collect_sections(LinkEditor *ld) {
 
 static bool ld_calc_address(LinkEditor *ld) {
   int n_text_sects = (ld->osecs[OSEC_TEXT].input_sections->len > 0);
-  int n_data_const_sects = 0;
-  int n_data_sects = 0;
+  int n_data_const_sects = (ld->osecs[OSEC_CONST].input_sections->len > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0);
+
+  int seg_idx = 2;  // 0=__PAGEZERO, 1=__TEXT
+  ld->seg_idx_data_const = n_data_const_sects > 0 ? seg_idx++ : -1;
+  ld->seg_idx_data = n_data_sects > 0 ? seg_idx++ : -1;
+  ld->seg_count = seg_idx + 1;  // +1 for __LINKEDIT
 
   size_t cmds_size = calc_load_commands_size(n_text_sects, n_data_const_sects, n_data_sects);
   uint64_t header_end = sizeof(struct mach_header_64) + cmds_size;
@@ -284,6 +329,45 @@ static bool ld_calc_address(LinkEditor *ld) {
 
   uint64_t next_vmaddr = ld->text_layout.vmaddr + ld->text_layout.vmsize;
   uint64_t next_fileoff = ld->text_layout.fileoff + ld->text_layout.filesize;
+
+  // __DATA_CONST
+  bool has_data_const = ld->osecs[OSEC_CONST].input_sections->len > 0;
+  if (has_data_const) {
+    ld->data_const_layout.vmaddr = next_vmaddr;
+    ld->data_const_layout.fileoff = next_fileoff;
+    uint64_t dc_cur = next_vmaddr;
+
+    dc_cur = layout_out_section(&ld->osecs[OSEC_CONST], dc_cur);
+    if (ld->osecs[OSEC_CONST].size > 0)
+      ld->osecs[OSEC_CONST].fileoff = next_fileoff + (ld->osecs[OSEC_CONST].vmaddr - next_vmaddr);
+
+    uint64_t dc_raw = dc_cur - next_vmaddr;
+    ld->data_const_layout.filesize = ALIGN(dc_raw, PAGE_SIZE_VAL);
+    ld->data_const_layout.vmsize = ld->data_const_layout.filesize;
+
+    next_vmaddr += ld->data_const_layout.vmsize;
+    next_fileoff += ld->data_const_layout.filesize;
+  }
+
+  // __DATA
+  if (n_data_sects > 0) {
+    ld->data_layout.vmaddr = next_vmaddr;
+    ld->data_layout.fileoff = next_fileoff;
+    uint64_t d_cur = next_vmaddr;
+
+    d_cur = layout_out_section(&ld->osecs[OSEC_DATA], d_cur);
+    if (ld->osecs[OSEC_DATA].size > 0)
+      ld->osecs[OSEC_DATA].fileoff = next_fileoff + (ld->osecs[OSEC_DATA].vmaddr - next_vmaddr);
+
+    uint64_t init_end = d_cur;
+
+    uint64_t init_size = init_end - next_vmaddr;
+    ld->data_layout.filesize = init_size > 0 ? ALIGN(init_size, PAGE_SIZE_VAL) : 0;
+    ld->data_layout.vmsize = ALIGN(d_cur - next_vmaddr, PAGE_SIZE_VAL);
+
+    next_vmaddr += ld->data_layout.vmsize;
+    next_fileoff += ld->data_layout.filesize;
+  }
 
   // __LINKEDIT
   ld->linkedit_layout.vmaddr = next_vmaddr;
@@ -308,9 +392,185 @@ static void ld_load_elf_objects(LinkEditor *ld) {
   }
 }
 
+static uint64_t resolve_reloc_target(LinkEditor *ld, const MachoObj *obj,
+                                     const struct relocation_info *rel) {
+  uint32_t symnum = RELOC_SYMBOLNUM(rel);
+  if (!RELOC_EXTERN(rel)) {
+    // Section-relative relocation (r_symbolnum is 1-based section index).
+    assert(symnum >= 1 && symnum <= obj->nsects);
+    return obj->section_infos[symnum - 1].address;
+  }
+
+  assert(symnum < obj->nsyms);
+  const struct nlist_64 *sym = &obj->symtab[symnum];
+  if ((sym->n_type & N_EXT) == 0) {
+    return macho_sym_address(obj, sym);
+  }
+
+  const char *sname = &obj->strtab[sym->n_un.n_strx];
+  const Name *name = alloc_name(sname, NULL, false);
+  uint64_t addr = ld_symbol_address(ld, name);
+  if (addr != (uint64_t)-1)
+    return addr;
+
+  error("Unresolved symbol during relocation: %s", sname);
+}
+
+static int ld_resolve_relas(LinkEditor *ld) {
+  int error_count = 0;
+  for (int i = 0; i < ld->nfiles; ++i) {
+    File *file = &ld->files[i];
+    MachoObj *obj = file->obj;
+    for (uint32_t s = 0; s < obj->nsects; ++s) {
+      MachoSectionInfo *sec = &obj->section_infos[s];
+      if (sec->sec->size == 0 || sec->content == NULL || sec->sec->nreloc == 0)
+        continue;
+
+      int64_t pending_addend = 0;
+      for (uint32_t r = 0; r < sec->sec->nreloc; ++r) {
+        const struct relocation_info *rel = &sec->relocs[r];
+
+        uint32_t r_type = RELOC_TYPE(rel);
+#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
+        if (r_type == ARM64_RELOC_ADDEND) {
+          // 24-bit signed addend stored in r_symbolnum.
+          int32_t a = (int32_t)(RELOC_SYMBOLNUM(rel) & 0xffffffU);
+          if (a & 0x800000)
+            a |= (int32_t)0xff000000U;
+          pending_addend = a;
+          continue;
+        }
+        int64_t addend = pending_addend;
+        pending_addend = 0;
+#else
+        UNUSED(pending_addend);
+#endif
+
+        uint64_t pc = sec->address + (uint32_t)rel->r_address;
+        unsigned char *p = sec->content + (uint32_t)rel->r_address;
+
+        uint64_t target = resolve_reloc_target(ld, obj, rel);
+
+#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
+        switch (r_type) {
+        case ARM64_RELOC_BRANCH26:
+          {
+            uint64_t dest = target;
+            int64_t diff = (int64_t)(dest + (uint64_t)addend) - (int64_t)pc;
+            uint32_t insn;
+            memcpy(&insn, p, sizeof(insn));
+            insn = (insn & 0xfc000000U) | (((uint32_t)(diff >> 2)) & 0x03ffffffU);
+            memcpy(p, &insn, sizeof(insn));
+          }
+          break;
+
+        case ARM64_RELOC_PAGE21:
+          {
+            uint64_t dest = target + (uint64_t)addend;
+            int64_t page_diff = (int64_t)(dest >> 12) - (int64_t)(pc >> 12);
+            uint32_t insn;
+            memcpy(&insn, p, sizeof(insn));
+            insn = (insn & ~0x60ffffe0U) | (((uint32_t)page_diff & 0x03U) << 29) |
+                   ((((uint32_t)page_diff >> 2) & 0x7ffffU) << 5);
+            memcpy(p, &insn, sizeof(insn));
+          }
+          break;
+
+        case ARM64_RELOC_PAGEOFF12:
+          {
+            uint64_t dest = target + (uint64_t)addend;
+            uint32_t insn;
+            memcpy(&insn, p, sizeof(insn));
+            uint32_t shift = 0;
+            if ((insn & 0x3b000000U) == 0x39000000U) {
+              // Unsigned offset load/store instruction.
+              shift = (insn >> 30) & 3U;
+              if (shift == 0 && (insn & 0x04800000U) == 0x04800000U)
+                shift = 4;  // 128-bit SIMD/FP
+            }
+            uint32_t imm12 = (((uint32_t)dest & 0xfffU) >> shift) & 0xfffU;
+            insn = (insn & ~(0xfffU << 10)) | (imm12 << 10);
+            memcpy(p, &insn, sizeof(insn));
+          }
+          break;
+
+        default:
+          fprintf(stderr, "Unhandled arm64 relocation type: %u\n", r_type);
+          ++error_count;
+          break;
+        }
+#elif XCC_TARGET_ARCH == XCC_ARCH_X64
+        switch (r_type) {
+        case X86_64_RELOC_BRANCH:
+          {
+            uint64_t dest = target;
+            if (imp != NULL) {
+              assert(imp->stub_index >= 0);
+              dest = ld->osecs[OSEC_STUBS].vmaddr + (uint64_t)imp->stub_index * STUB_SIZE;
+            }
+            int32_t existing = 0;
+            memcpy(&existing, p, sizeof(existing));
+            int32_t disp = (int32_t)((int64_t)dest + existing - (int64_t)(pc + sizeof(uint32_t)));
+            memcpy(p, &disp, sizeof(disp));
+          }
+          break;
+
+        case X86_64_RELOC_SIGNED:
+          {
+            int32_t existing = 0;
+            memcpy(&existing, p, sizeof(existing));
+            int32_t disp = (int32_t)((int64_t)target + existing - (int64_t)(pc + 4));
+            memcpy(p, &disp, sizeof(disp));
+          }
+          break;
+
+        case X86_64_RELOC_GOT_LOAD:
+          {
+            uint32_t got_idx;
+            if (imp != NULL) {
+              got_idx = (uint32_t)imp->got_index;
+            } else {
+              const struct nlist_64 *sym = &obj->symtab[RELOC_SYMBOLNUM(rel)];
+              const Name *name = alloc_name(&obj->strtab[sym->n_un.n_strx], NULL, false);
+              LocalGotSym *lg = table_get(ld->local_got_syms, name);
+              assert(lg != NULL && lg->got_index >= 0);
+              got_idx = (uint32_t)lg->got_index;
+            }
+            uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)got_idx * 8;
+            int32_t disp = (int32_t)((int64_t)got_addr - (int64_t)(pc + 4));
+            memcpy(p, &disp, sizeof(disp));
+          }
+          break;
+
+        case X86_64_RELOC_UNSIGNED:
+          if (RELOC_LENGTH(rel) == 3) {
+            int64_t existing = 0;
+            memcpy(&existing, p, sizeof(existing));
+            if (imp != NULL)
+              add_fixup(ld, pc, true, imp->ordinal, 0, existing);
+            else
+              add_fixup(ld, pc, false, 0, target + (uint64_t)existing, 0);
+          } else {
+            fprintf(stderr, "Unsupported X86_64_RELOC_UNSIGNED length: %u\n", RELOC_LENGTH(rel));
+            ++error_count;
+          }
+          break;
+
+        default:
+          fprintf(stderr, "Unhandled x86_64 relocation type: %u\n", r_type);
+          ++error_count;
+          break;
+        }
+#endif
+      }
+    }
+  }
+  return error_count;
+}
+
 static void ld_collect_section_data(LinkEditor *ld) {
   static const enum OutSecKind kDataKinds[] = {
-    OSEC_TEXT,
+    OSEC_TEXT, OSEC_CONST, OSEC_DATA,
   };
   for (size_t k = 0; k < ARRAY_SIZE(kDataKinds); ++k) {
     OutSection *os = &ld->osecs[kDataKinds[k]];
@@ -334,7 +594,7 @@ static void build_chained_fixups(LinkEditor *ld, DataStorage *out) {
   data_align(out, 4);
 
   uint32_t starts_offset = out->len;
-  uint32_t seg_count = 1;
+  uint32_t seg_count = ld->seg_count;
   size_t image_hdr_size = ALIGN(sizeof(uint32_t) * (1 + seg_count), 8);
   unsigned char *img_hdr = calloc_or_die(image_hdr_size);
   memcpy(img_hdr, &seg_count, 4);
@@ -424,12 +684,10 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
   }
 
   int n_text_sects = (ld->osecs[OSEC_TEXT].size > 0);
-  int n_data_const_sects = 0;
-  int n_data_sects = 0;
+  int n_data_const_sects = (ld->osecs[OSEC_CONST].size > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].size > 0);
 
-  int seg_idx = 2;  // 0=__PAGEZERO, 1=__TEXT
-
-  uint32_t ncmds = seg_idx + 1 + 5;  // +1 for __LINKEDIT
+  uint32_t ncmds = ld->seg_count + 5;
   uint32_t sizeofcmds = calc_load_commands_size(n_text_sects, n_data_const_sects, n_data_sects);
   out_macho_header(fp, ncmds, sizeofcmds);
 
@@ -469,6 +727,46 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
     fwrite(&seg, sizeof(seg), 1, fp);
     if (ld->osecs[OSEC_TEXT].size > 0)
       write_section_header(fp, &ld->osecs[OSEC_TEXT]);
+  }
+
+  // 3. __DATA_CONST
+  if (n_data_const_sects > 0) {
+    struct segment_command_64 seg = {
+      .cmd = LC_SEGMENT_64,
+      .cmdsize = (uint32_t)(sizeof(seg) + sizeof(struct section_64) * n_data_const_sects),
+      .segname = "__DATA_CONST",
+      .vmaddr = ld->data_const_layout.vmaddr,
+      .vmsize = ld->data_const_layout.vmsize,
+      .fileoff = ld->data_const_layout.fileoff,
+      .filesize = ld->data_const_layout.filesize,
+      .maxprot = VM_PROT_READ | VM_PROT_WRITE,
+      .initprot = VM_PROT_READ | VM_PROT_WRITE,
+      .nsects = (uint32_t)n_data_const_sects,
+      .flags = SG_READ_ONLY,
+    };
+    fwrite(&seg, sizeof(seg), 1, fp);
+    if (ld->osecs[OSEC_CONST].size > 0)
+      write_section_header(fp, &ld->osecs[OSEC_CONST]);
+  }
+
+  // 4. __DATA
+  if (n_data_sects > 0) {
+    struct segment_command_64 seg = {
+      .cmd = LC_SEGMENT_64,
+      .cmdsize = sizeof(seg) + sizeof(struct section_64) * n_data_sects,
+      .segname = SEG_DATA,
+      .vmaddr = ld->data_layout.vmaddr,
+      .vmsize = ld->data_layout.vmsize,
+      .fileoff = ld->data_layout.fileoff,
+      .filesize = ld->data_layout.filesize,
+      .maxprot = VM_PROT_READ | VM_PROT_WRITE,
+      .initprot = VM_PROT_READ | VM_PROT_WRITE,
+      .nsects = n_data_sects,
+      .flags = 0,
+    };
+    fwrite(&seg, sizeof(seg), 1, fp);
+    if (ld->osecs[OSEC_DATA].size > 0)
+      write_section_header(fp, &ld->osecs[OSEC_DATA]);
   }
 
   // 5. __LINKEDIT
@@ -560,6 +858,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
   // Write section contents.
   static const enum OutSecKind kEmitOrder[] = {
     OSEC_TEXT,
+    OSEC_CONST,
+    OSEC_DATA,
   };
   for (size_t i = 0; i < ARRAY_SIZE(kEmitOrder); ++i) {
     const OutSection *os = &ld->osecs[kEmitOrder[i]];
@@ -610,6 +910,10 @@ int do_link_macho(Vector *sources, const Options *opts) {
   if (!ld_calc_address(ld))
     return 1;
   ld_load_elf_objects(ld);
+
+  int error_count = ld_resolve_relas(ld);
+  if (error_count > 0)
+    return 1;
 
   ld_collect_section_data(ld);
 

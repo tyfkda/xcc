@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <mach-o/nlist.h>
+#include <mach-o/reloc.h>
 
 #include "table.h"
 #include "util.h"
@@ -20,6 +21,12 @@ static void load_segments(MachoObj *obj, const struct segment_command_64 *seg, s
     MachoSectionInfo *secinfo = &section_infos[s];
     secinfo->obj = obj;
     secinfo->sec = sec;
+
+    if (sec->nreloc > 0) {
+      size_t rsize = sec->nreloc * sizeof(struct relocation_info);
+      secinfo->relocs = read_or_die(obj->fp, NULL, obj->start_offset + sec->reloff, rsize,
+                                    "read relocations failed");
+    }
   }
   obj->section_infos = section_infos;
   obj->nsects = seg->nsects;
@@ -49,6 +56,9 @@ static void load_symtab(MachoObj *obj, const struct symtab_command *symtab_cmd, 
     const Name *name = alloc_name(sname, NULL, false);
     table_put(obj->symbol_table, name, sym);
   }
+  obj->symtab = syms;
+  obj->strtab = strtab;
+  obj->nsyms = symtab_cmd->nsyms;
 }
 
 MachoObj *read_macho(FILE *fp, const char *fn) {
