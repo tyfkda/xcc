@@ -5,6 +5,8 @@
 
 #include <assert.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -92,8 +94,10 @@ static inline size_t calc_load_commands_size(int n_text_sects, int n_data_const_
 
 enum OutSecKind {
   OSEC_TEXT,
+  OSEC_GOT,
   OSEC_CONST,
   OSEC_DATA,
+  OSEC_MOD_INIT_FUNC,
   OSEC_COUNT,
 };
 
@@ -111,6 +115,9 @@ typedef struct {
 } OutSection;
 
 static inline enum OutSecKind classify_section(const struct section_64 *sec) {
+  uint32_t type = sec->flags & SECTION_TYPE;
+  if (type == S_MOD_INIT_FUNC_POINTERS)
+    return OSEC_MOD_INIT_FUNC;
   if (strncmp(sec->segname, SEG_TEXT, sizeof(sec->segname)) == 0) {
     if (strncmp(sec->sectname, SECT_TEXT, sizeof(sec->sectname)) == 0 ||
         (sec->flags & S_ATTR_PURE_INSTRUCTIONS) != 0)
@@ -139,6 +146,14 @@ static uint64_t layout_out_section(OutSection *os, uint64_t address) {
   return address;
 }
 
+typedef struct {
+  uint64_t seg_offset;  // Offset within the owning segment (__DATA_CONST or __DATA)
+  bool is_bind;
+  uint32_t ordinal;  // For bind
+  uint64_t target_vmaddr;  // For rebase
+  int64_t addend;  // For bind
+} FixupEntry;
+
 //
 
 typedef struct {
@@ -163,9 +178,14 @@ typedef struct {
   SegmentLayout data_const_layout;
   SegmentLayout data_layout;
   SegmentLayout linkedit_layout;
+  bool has_data_const;
+  bool has_data;
   int seg_idx_data_const;
   int seg_idx_data;
   int seg_count;
+
+  Vector *fixups_data_const;  // <FixupEntry*>
+  Vector *fixups_data;  // <FixupEntry*>
 } LinkEditor;
 
 void ld_init(LinkEditor *ld, int nfiles) {
@@ -176,6 +196,8 @@ void ld_init(LinkEditor *ld, int nfiles) {
   ld->seg_idx_data_const = -1;
   ld->seg_idx_data = -1;
   ld->seg_count = 0;
+  ld->fixups_data_const = new_vector();
+  ld->fixups_data = new_vector();
 
   // Initialize output sections.
   static const struct {
@@ -189,11 +211,17 @@ void ld_init(LinkEditor *ld, int nfiles) {
       SEG_TEXT, SECT_TEXT,
       S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS, 0, 4,
     },
+    [OSEC_GOT] = {
+      "__DATA_CONST", "__got", S_NON_LAZY_SYMBOL_POINTERS, 0, 8,
+    },
     [OSEC_CONST] = {
       "__DATA_CONST", "__const", S_REGULAR, 0, 8,
     },
     [OSEC_DATA] = {
       SEG_DATA, SECT_DATA, S_REGULAR, 0, 8,
+    },
+    [OSEC_MOD_INIT_FUNC] = {
+      SEG_DATA, "__mod_init_func", S_MOD_INIT_FUNC_POINTERS, 0, 8,
     },
   };
 
@@ -235,6 +263,27 @@ static uint64_t ld_symbol_address(LinkEditor *ld, const Name *name) {
   struct nlist_64 *sym = table_get(obj->symbol_table, name);
   assert(sym != NULL);
   return macho_sym_address(obj, sym);
+}
+
+static void add_fixup(LinkEditor *ld, uint64_t vmaddr, bool is_bind, uint32_t ordinal,
+                      uint64_t target_vmaddr, int64_t addend) {
+  FixupEntry *f = calloc_or_die(sizeof(*f));
+  f->is_bind = is_bind;
+  f->ordinal = ordinal;
+  f->target_vmaddr = target_vmaddr;
+  f->addend = addend;
+
+  if (ld->has_data_const && vmaddr >= ld->data_const_layout.vmaddr &&
+      vmaddr < ld->data_const_layout.vmaddr + ld->data_const_layout.vmsize) {
+    f->seg_offset = vmaddr - ld->data_const_layout.vmaddr;
+    vec_push(ld->fixups_data_const, f);
+  } else if (ld->has_data && vmaddr >= ld->data_layout.vmaddr &&
+             vmaddr < ld->data_layout.vmaddr + ld->data_layout.vmsize) {
+    f->seg_offset = vmaddr - ld->data_layout.vmaddr;
+    vec_push(ld->fixups_data, f);
+  } else {
+    error("Fixup address 0x%" PRIx64 " is not in __DATA_CONST or __DATA", vmaddr);
+  }
 }
 
 static int ld_resolve_symbols(LinkEditor *ld, Table *unresolved) {
@@ -305,7 +354,10 @@ static void ld_collect_sections(LinkEditor *ld) {
 static bool ld_calc_address(LinkEditor *ld) {
   int n_text_sects = (ld->osecs[OSEC_TEXT].input_sections->len > 0);
   int n_data_const_sects = (ld->osecs[OSEC_CONST].input_sections->len > 0);
-  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].input_sections->len > 0);
+
+  ld->has_data_const = n_data_const_sects > 0;
+  ld->has_data = n_data_sects > 0;
 
   int seg_idx = 2;  // 0=__PAGEZERO, 1=__TEXT
   ld->seg_idx_data_const = n_data_const_sects > 0 ? seg_idx++ : -1;
@@ -331,8 +383,7 @@ static bool ld_calc_address(LinkEditor *ld) {
   uint64_t next_fileoff = ld->text_layout.fileoff + ld->text_layout.filesize;
 
   // __DATA_CONST
-  bool has_data_const = ld->osecs[OSEC_CONST].input_sections->len > 0;
-  if (has_data_const) {
+  if (ld->has_data_const) {
     ld->data_const_layout.vmaddr = next_vmaddr;
     ld->data_const_layout.fileoff = next_fileoff;
     uint64_t dc_cur = next_vmaddr;
@@ -350,7 +401,7 @@ static bool ld_calc_address(LinkEditor *ld) {
   }
 
   // __DATA
-  if (n_data_sects > 0) {
+  if (ld->has_data) {
     ld->data_layout.vmaddr = next_vmaddr;
     ld->data_layout.fileoff = next_fileoff;
     uint64_t d_cur = next_vmaddr;
@@ -358,6 +409,12 @@ static bool ld_calc_address(LinkEditor *ld) {
     d_cur = layout_out_section(&ld->osecs[OSEC_DATA], d_cur);
     if (ld->osecs[OSEC_DATA].size > 0)
       ld->osecs[OSEC_DATA].fileoff = next_fileoff + (ld->osecs[OSEC_DATA].vmaddr - next_vmaddr);
+
+    d_cur = layout_out_section(&ld->osecs[OSEC_MOD_INIT_FUNC], d_cur);
+    if (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0) {
+      ld->osecs[OSEC_MOD_INIT_FUNC].fileoff =
+          next_fileoff + (ld->osecs[OSEC_MOD_INIT_FUNC].vmaddr - next_vmaddr);
+    }
 
     uint64_t init_end = d_cur;
 
@@ -494,6 +551,18 @@ static int ld_resolve_relas(LinkEditor *ld) {
           }
           break;
 
+        case ARM64_RELOC_UNSIGNED:
+          if (RELOC_LENGTH(rel) == 3) {
+            int64_t existing = 0;
+            memcpy(&existing, p, 8);
+            int64_t total_addend = existing + addend;
+            add_fixup(ld, pc, false, 0, target + (uint64_t)total_addend, 0);
+          } else {
+            fprintf(stderr, "Unsupported ARM64_RELOC_UNSIGNED length: %u\n", RELOC_LENGTH(rel));
+            ++error_count;
+          }
+          break;
+
         default:
           fprintf(stderr, "Unhandled arm64 relocation type: %u\n", r_type);
           ++error_count;
@@ -570,7 +639,7 @@ static int ld_resolve_relas(LinkEditor *ld) {
 
 static void ld_collect_section_data(LinkEditor *ld) {
   static const enum OutSecKind kDataKinds[] = {
-    OSEC_TEXT, OSEC_CONST, OSEC_DATA,
+    OSEC_TEXT, OSEC_CONST, OSEC_DATA, OSEC_MOD_INIT_FUNC,
   };
   for (size_t k = 0; k < ARRAY_SIZE(kDataKinds); ++k) {
     OutSection *os = &ld->osecs[kDataKinds[k]];
@@ -582,6 +651,90 @@ static void ld_collect_section_data(LinkEditor *ld) {
       data_append(&os->ds, secinfo->content, secinfo->sec->size);
     }
   }
+}
+
+static int compare_fixup(const void *a, const void *b) {
+  const FixupEntry *fa = *(const FixupEntry *const *)a;
+  const FixupEntry *fb = *(const FixupEntry *const *)b;
+  if (fa->seg_offset != fb->seg_offset)
+    return fa->seg_offset < fb->seg_offset ? -1 : 1;
+  return 0;
+}
+
+static unsigned char *find_seg_ptr(LinkEditor *ld, bool is_data_const, uint64_t seg_offset) {
+  static const enum OutSecKind kDcSecs[] = {OSEC_GOT, OSEC_CONST};
+  static const enum OutSecKind kDSecs[] = {OSEC_DATA, OSEC_MOD_INIT_FUNC};
+  uint64_t vmaddr = (is_data_const ? ld->data_const_layout.vmaddr : ld->data_layout.vmaddr) + seg_offset;
+  const enum OutSecKind *secs = is_data_const ? kDcSecs : kDSecs;
+  size_t count = 2;
+
+  for (size_t i = 0; i < count; ++i) {
+    OutSection *os = &ld->osecs[secs[i]];
+    if (os->size > 0 && vmaddr >= os->vmaddr && vmaddr + 8 <= os->vmaddr + os->size)
+      return os->ds.buf + (vmaddr - os->vmaddr);
+  }
+  error("Fixup offset 0x%" PRIx64 " does not map to any output section", seg_offset);
+}
+
+static void encode_segment_fixups(LinkEditor *ld, bool is_data_const, Vector *fixups,
+                                  uint64_t seg_vmaddr, uint64_t seg_vmsize, DataStorage *out) {
+  qsort(fixups->data, (size_t)fixups->len, sizeof(FixupEntry*), compare_fixup);
+
+  uint16_t page_count = (uint16_t)(seg_vmsize / PAGE_SIZE_VAL);
+  uint16_t *page_starts = malloc_or_die(sizeof(uint16_t) * page_count);
+  for (uint16_t p = 0; p < page_count; ++p)
+    page_starts[p] = DYLD_CHAINED_PTR_START_NONE;
+
+  for (int i = 0; i < fixups->len; ++i) {
+    FixupEntry *cur = fixups->data[i];
+    uint16_t page = (uint16_t)(cur->seg_offset / PAGE_SIZE_VAL);
+    uint16_t page_off = (uint16_t)(cur->seg_offset % PAGE_SIZE_VAL);
+    if (page_starts[page] == DYLD_CHAINED_PTR_START_NONE)
+      page_starts[page] = page_off;
+
+    uint32_t next_stride = 0;
+    if (i + 1 < fixups->len) {
+      FixupEntry *nxt = fixups->data[i + 1];
+      uint16_t nxt_page = (uint16_t)(nxt->seg_offset / PAGE_SIZE_VAL);
+      if (nxt_page == page) {
+        uint64_t diff = nxt->seg_offset - cur->seg_offset;
+        assert(diff % 4 == 0 && (diff / 4) < (1ULL << 12));
+        next_stride = (uint32_t)(diff / 4);
+      }
+    }
+
+    uint64_t encoded = 0;
+    if (cur->is_bind) {
+      assert(cur->addend >= 0 && cur->addend <= 255);
+      encoded = (1ULL << 63) |
+                (((uint64_t)next_stride & 0xfffULL) << 51) |
+                (((uint64_t)cur->addend & 0xffULL) << 24) |
+                ((uint64_t)cur->ordinal & 0xffffffULL);
+    } else {
+      uint64_t runtime_offset = cur->target_vmaddr - BASE_VMADDR;
+      encoded = (((uint64_t)next_stride & 0xfffULL) << 51) |
+                (runtime_offset & 0xfffffffffULL);
+    }
+
+    unsigned char *slot = find_seg_ptr(ld, is_data_const, cur->seg_offset);
+    memcpy(slot, &encoded, 8);
+  }
+
+  size_t struct_size = ALIGN(offsetof(struct dyld_chained_starts_in_segment, page_start) +
+                             sizeof(uint16_t) * page_count, 4);
+  unsigned char *buf = calloc_or_die(struct_size);
+  struct dyld_chained_starts_in_segment hdr = {
+    .size = (uint32_t)struct_size,
+    .page_size = (uint16_t)PAGE_SIZE_VAL,
+    .pointer_format = DYLD_CHAINED_PTR_64_OFFSET,
+    .segment_offset = seg_vmaddr - BASE_VMADDR,
+    .max_valid_pointer = 0,
+    .page_count = page_count,
+  };
+  memcpy(buf, &hdr, offsetof(struct dyld_chained_starts_in_segment, page_start));
+  memcpy(buf + offsetof(struct dyld_chained_starts_in_segment, page_start),
+         page_starts, sizeof(uint16_t) * page_count);
+  data_append(out, buf, struct_size);
 }
 
 static void build_chained_fixups(LinkEditor *ld, DataStorage *out) {
@@ -601,6 +754,19 @@ static void build_chained_fixups(LinkEditor *ld, DataStorage *out) {
   data_append(out, img_hdr, image_hdr_size);
 
   uint32_t *seg_info_offsets = calloc_or_die(sizeof(uint32_t) * seg_count);
+
+  if (ld->seg_idx_data_const > 0 && ld->fixups_data_const->len > 0) {
+    data_align(out, 4);
+    seg_info_offsets[ld->seg_idx_data_const] = (uint32_t)(out->len - starts_offset);
+    encode_segment_fixups(ld, true, ld->fixups_data_const,
+                          ld->data_const_layout.vmaddr, ld->data_const_layout.vmsize, out);
+  }
+  if (ld->seg_idx_data > 0 && ld->fixups_data->len > 0) {
+    data_align(out, 4);
+    seg_info_offsets[ld->seg_idx_data] = (uint32_t)(out->len - starts_offset);
+    encode_segment_fixups(ld, false, ld->fixups_data,
+                          ld->data_layout.vmaddr, ld->data_layout.vmsize, out);
+  }
 
   // Patch seg_info_offset array.
   memcpy(out->buf + starts_offset + sizeof(uint32_t),
@@ -685,7 +851,7 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
 
   int n_text_sects = (ld->osecs[OSEC_TEXT].size > 0);
   int n_data_const_sects = (ld->osecs[OSEC_CONST].size > 0);
-  int n_data_sects = (ld->osecs[OSEC_DATA].size > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].size > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0);
 
   uint32_t ncmds = ld->seg_count + 5;
   uint32_t sizeofcmds = calc_load_commands_size(n_text_sects, n_data_const_sects, n_data_sects);
@@ -767,6 +933,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
     fwrite(&seg, sizeof(seg), 1, fp);
     if (ld->osecs[OSEC_DATA].size > 0)
       write_section_header(fp, &ld->osecs[OSEC_DATA]);
+    if (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0)
+      write_section_header(fp, &ld->osecs[OSEC_MOD_INIT_FUNC]);
   }
 
   // 5. __LINKEDIT
@@ -858,8 +1026,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
   // Write section contents.
   static const enum OutSecKind kEmitOrder[] = {
     OSEC_TEXT,
-    OSEC_CONST,
-    OSEC_DATA,
+    OSEC_GOT, OSEC_CONST,
+    OSEC_DATA, OSEC_MOD_INIT_FUNC,
   };
   for (size_t i = 0; i < ARRAY_SIZE(kEmitOrder); ++i) {
     const OutSection *os = &ld->osecs[kEmitOrder[i]];
