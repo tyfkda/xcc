@@ -613,7 +613,7 @@ static int do_compile(Options *opts, const char *root) {
 
   if (res == 0 && opts->out_type >= OutExecutable) {
     if (!opts->use_ld) {
-#if !defined(USE_SYS_LD)
+#if !defined(USE_SYS_LD) && XCC_TARGET_PLATFORM != XCC_PLATFORM_APPLE
       if (!opts->nostdlib) {
         vec_push(opts->ld_cmd, JOIN_PATHS(root, "lib/crt0.a"));
         if (!opts->nodefaultlibs)

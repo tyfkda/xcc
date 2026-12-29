@@ -421,7 +421,7 @@ static void parse_builtins(Vector *decls) {
 #define S(x)   S2(x)
 #define S2(x)  #x
 
-#if defined(USE_SYS_LD)
+#if defined(USE_SYS_LD) || XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
 #define POPCOUNT_GENERIC \
     "static inline int __builtin_popcount(unsigned int x) {\n" \
     "  x -= (x >> 1) & 0x55555555U;\n" \
