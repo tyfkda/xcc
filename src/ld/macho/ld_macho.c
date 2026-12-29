@@ -4,6 +4,7 @@
 #include "../ld.h"
 
 #include <assert.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <stddef.h>
@@ -94,10 +95,13 @@ static inline size_t calc_load_commands_size(int n_text_sects, int n_data_const_
 
 enum OutSecKind {
   OSEC_TEXT,
+  OSEC_STUBS,
+  OSEC_CSTRING,
   OSEC_GOT,
   OSEC_CONST,
   OSEC_DATA,
   OSEC_MOD_INIT_FUNC,
+  OSEC_BSS,
   OSEC_COUNT,
 };
 
@@ -116,12 +120,17 @@ typedef struct {
 
 static inline enum OutSecKind classify_section(const struct section_64 *sec) {
   uint32_t type = sec->flags & SECTION_TYPE;
+  if (type == S_ZEROFILL)
+    return OSEC_BSS;
   if (type == S_MOD_INIT_FUNC_POINTERS)
     return OSEC_MOD_INIT_FUNC;
+  if (type == S_CSTRING_LITERALS || strncmp(sec->sectname, "__cstring", sizeof(sec->sectname)) == 0)
+    return OSEC_CSTRING;
   if (strncmp(sec->segname, SEG_TEXT, sizeof(sec->segname)) == 0) {
     if (strncmp(sec->sectname, SECT_TEXT, sizeof(sec->sectname)) == 0 ||
         (sec->flags & S_ATTR_PURE_INSTRUCTIONS) != 0)
       return OSEC_TEXT;
+    return OSEC_CSTRING;
   }
   if (strncmp(sec->sectname, "__const", sizeof(sec->sectname)) == 0)
     return OSEC_CONST;
@@ -147,6 +156,18 @@ static uint64_t layout_out_section(OutSection *os, uint64_t address) {
 }
 
 typedef struct {
+  const Name *name;
+  uint32_t ordinal;  // Index in imports table (0-based)
+  int32_t got_index;  // Index in __got (-1 if not allocated)
+  int32_t stub_index;  // Index in __stubs (-1 if not allocated)
+} ImportSym;
+
+typedef struct {
+  const Name *name;
+  int32_t got_index;  // Index in __got for local/defined symbol accessed via GOT
+} LocalGotSym;
+
+typedef struct {
   uint64_t seg_offset;  // Offset within the owning segment (__DATA_CONST or __DATA)
   bool is_bind;
   uint32_t ordinal;  // For bind
@@ -170,6 +191,8 @@ typedef struct {
   int nfiles;
 
   Table *symbol_table;  // <MachoObj*>
+  Table *import_syms;  // <ImportSym*>
+  Vector *import_list;  // <ImportSym*>
 
   OutSection osecs[OSEC_COUNT];
 
@@ -184,6 +207,9 @@ typedef struct {
   int seg_idx_data;
   int seg_count;
 
+  uint32_t got_count;
+  uint32_t stub_count;
+
   Vector *fixups_data_const;  // <FixupEntry*>
   Vector *fixups_data;  // <FixupEntry*>
 } LinkEditor;
@@ -193,6 +219,10 @@ void ld_init(LinkEditor *ld, int nfiles) {
   ld->files = calloc_or_die(sizeof(*ld->files) * nfiles);
   ld->nfiles = nfiles;
   ld->symbol_table = alloc_table();
+  ld->import_syms = alloc_table();
+  ld->import_list = new_vector();
+  // ld->local_got_syms = alloc_table();
+  // ld->local_got_list = new_vector();
   ld->seg_idx_data_const = -1;
   ld->seg_idx_data = -1;
   ld->seg_count = 0;
@@ -211,6 +241,13 @@ void ld_init(LinkEditor *ld, int nfiles) {
       SEG_TEXT, SECT_TEXT,
       S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS, 0, 4,
     },
+    [OSEC_STUBS] = {
+      SEG_TEXT, "__stubs",
+      S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS | S_SYMBOL_STUBS, STUB_SIZE, 4,
+    },
+    [OSEC_CSTRING] = {
+      SEG_TEXT, "__cstring", S_CSTRING_LITERALS, 0, 1,
+    },
     [OSEC_GOT] = {
       "__DATA_CONST", "__got", S_NON_LAZY_SYMBOL_POINTERS, 0, 8,
     },
@@ -222,6 +259,9 @@ void ld_init(LinkEditor *ld, int nfiles) {
     },
     [OSEC_MOD_INIT_FUNC] = {
       SEG_DATA, "__mod_init_func", S_MOD_INIT_FUNC_POINTERS, 0, 8,
+    },
+    [OSEC_BSS] = {
+      SEG_DATA, SECT_BSS, S_ZEROFILL, 0, 8,
     },
   };
 
@@ -263,6 +303,39 @@ static uint64_t ld_symbol_address(LinkEditor *ld, const Name *name) {
   struct nlist_64 *sym = table_get(obj->symbol_table, name);
   assert(sym != NULL);
   return macho_sym_address(obj, sym);
+}
+
+static ImportSym *get_or_add_import(LinkEditor *ld, const Name *name) {
+  ImportSym *imp = table_get(ld->import_syms, name);
+  if (imp == NULL) {
+    imp = calloc_or_die(sizeof(*imp));
+    imp->name = name;
+    imp->ordinal = (uint32_t)ld->import_list->len;
+    imp->got_index = -1;
+    imp->stub_index = -1;
+    table_put(ld->import_syms, name, imp);
+    vec_push(ld->import_list, imp);
+  }
+  return imp;
+}
+
+static uint32_t ensure_import_got(LinkEditor *ld, ImportSym *imp) {
+  if (imp->got_index < 0)
+    imp->got_index = ld->got_count++;
+  return imp->got_index;
+}
+
+static uint32_t ensure_import_stub(LinkEditor *ld, ImportSym *imp) {
+  ensure_import_got(ld, imp);
+  if (imp->stub_index < 0)
+    imp->stub_index = ld->stub_count++;
+  return imp->stub_index;
+}
+
+static uint32_t ensure_local_got(LinkEditor *ld, const Name *name) {
+(void)ld; (void)name;
+  assert(!"TODO");
+  return 0;
 }
 
 static void add_fixup(LinkEditor *ld, uint64_t vmaddr, bool is_bind, uint32_t ordinal,
@@ -325,10 +398,29 @@ static int ld_resolve_symbols(LinkEditor *ld, Table *unresolved) {
     }
   }
 
-  // Treat remaining unresolved symbols as dynamic imports from libSystem.B.dylib.
-  const Name *name;
-  for (int it = 0; (it = table_iterate(unresolved, it, &name, NULL)) != -1; ) {
-    ++error_count;
+  // Verify remaining unresolved symbols against libSystem.B.dylib.
+  if (unresolved->count > 0) {
+    void *libsystem = dlopen(kLibSystemPath, RTLD_LAZY | RTLD_LOCAL);
+    if (libsystem == NULL) {
+      fprintf(stderr, "Failed to open %s: %s\n", kLibSystemPath, dlerror());
+      return ++error_count;
+    }
+    const Name *name;
+    for (int it = 0; (it = table_iterate(unresolved, it, &name, NULL)) != -1; ) {
+      bool found = false;
+      if (name->bytes > 1 && name->chars[0] == '_') {
+        assert(name->chars[name->bytes] == '\0');  // Assume all symbol names are nul-terminated.
+        const char *cstr = name->chars + 1;
+        found = dlsym(libsystem, cstr) != NULL;
+      }
+      if (found) {
+        get_or_add_import(ld, name);
+      } else {
+        fprintf(stderr, "Undefined symbol: %.*s\n", NAMES(name));
+        ++error_count;
+      }
+    }
+    dlclose(libsystem);
   }
 
   return error_count;
@@ -347,14 +439,124 @@ static void ld_collect_sections(LinkEditor *ld) {
       uint64_t align = 1ULL << secinfo->sec->align;
       if (align > ld->osecs[kind].align)
         ld->osecs[kind].align = align;
+
+      // Scan relocations to allocate stub/GOT slots.
+      for (uint32_t r = 0; r < secinfo->sec->nreloc; ++r) {
+        const struct relocation_info *rel = &secinfo->relocs[r];
+        if (!RELOC_EXTERN(rel))
+          continue;
+        uint32_t symnum = RELOC_SYMBOLNUM(rel);
+        assert(symnum < obj->nsyms);
+        const struct nlist_64 *sym = &obj->symtab[symnum];
+        if ((sym->n_type & N_EXT) == 0)
+          continue;
+        const char *sname = &obj->strtab[sym->n_un.n_strx];
+        const Name *name = alloc_name(sname, NULL, false);
+        ImportSym *imp = table_get(ld->import_syms, name);
+
+#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
+        switch (RELOC_TYPE(rel)) {
+        case ARM64_RELOC_BRANCH26:
+          if (imp != NULL)
+            ensure_import_stub(ld, imp);
+          break;
+        case ARM64_RELOC_GOT_LOAD_PAGE21:
+        case ARM64_RELOC_GOT_LOAD_PAGEOFF12:
+          if (imp != NULL)
+            ensure_import_got(ld, imp);
+          else
+            ensure_local_got(ld, name);
+          break;
+        default:
+          break;
+        }
+#elif XCC_TARGET_ARCH == XCC_ARCH_X64
+        switch (RELOC_TYPE(rel)) {
+        case X86_64_RELOC_BRANCH:
+          if (imp != NULL)
+            ensure_import_stub(ld, imp);
+          break;
+        case X86_64_RELOC_GOT_LOAD:
+          if (imp != NULL)
+            ensure_import_got(ld, imp);
+          else
+            ensure_local_got(ld, name);
+          break;
+        default:
+          break;
+        }
+#endif
+      }
     }
   }
 }
 
+static void generate_stubs_and_got(LinkEditor *ld) {
+  // Initialize __got with zeroes and register fixups.
+  if (ld->got_count > 0) {
+    size_t got_bytes = (size_t)ld->got_count * sizeof(uint64_t);
+    unsigned char *zeros = calloc_or_die(got_bytes);
+    data_append(&ld->osecs[OSEC_GOT].ds, zeros, got_bytes);
+
+    for (int i = 0; i < ld->import_list->len; ++i) {
+      ImportSym *imp = ld->import_list->data[i];
+      if (imp->got_index >= 0) {
+        uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)imp->got_index * 8;
+        add_fixup(ld, got_addr, true, imp->ordinal, 0, 0);
+      }
+    }
+    // for (int i = 0; i < ld->local_got_list->len; ++i) {
+    //   LocalGotSym *lg = ld->local_got_list->data[i];
+    //   MachoObj *ds = table_get(ld->symbol_table, lg->name);
+    //   assert(ds != NULL);
+    //   uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)lg->got_index * 8;
+    //   uint64_t target = get_defined_sym_address(ds, );
+    //   add_fixup(ld, got_addr, false, 0, target, 0);
+    // }
+  }
+
+  // Generate __stubs.
+  if (ld->stub_count > 0) {
+    size_t stubs_bytes = (size_t)ld->stub_count * STUB_SIZE;
+    unsigned char *buf = calloc_or_die(stubs_bytes);
+    for (int i = 0; i < ld->import_list->len; ++i) {
+      ImportSym *imp = ld->import_list->data[i];
+      if (imp->stub_index < 0)
+        continue;
+      uint64_t stub_addr = ld->osecs[OSEC_STUBS].vmaddr + (uint64_t)imp->stub_index * STUB_SIZE;
+      uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)imp->got_index * 8;
+      unsigned char *p = buf + (size_t)imp->stub_index * STUB_SIZE;
+
+#if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
+      int64_t page_diff = (int64_t)(got_addr >> 12) - (int64_t)(stub_addr >> 12);
+      uint32_t adrp = 0x90000010U | (((uint32_t)page_diff & 0x03U) << 29) |
+                      ((((uint32_t)page_diff >> 2) & 0x7ffffU) << 5);
+      uint32_t ldr = 0xf9400210U | ((((uint32_t)got_addr & 0xfffU) >> 3) << 10);
+      uint32_t br = 0xd61f0200U;
+      memcpy(p + 0, &adrp, 4);
+      memcpy(p + 4, &ldr, 4);
+      memcpy(p + 8, &br, 4);
+#elif XCC_TARGET_ARCH == XCC_ARCH_X64
+      // jmpq *disp32(%rip)
+      p[0] = 0xff;
+      p[1] = 0x25;
+      int32_t disp = (int32_t)((int64_t)got_addr - (int64_t)(stub_addr + 6));
+      memcpy(p + 2, &disp, 4);
+#endif
+    }
+    data_append(&ld->osecs[OSEC_STUBS].ds, buf, stubs_bytes);
+  }
+}
+
 static bool ld_calc_address(LinkEditor *ld) {
-  int n_text_sects = (ld->osecs[OSEC_TEXT].input_sections->len > 0);
-  int n_data_const_sects = (ld->osecs[OSEC_CONST].input_sections->len > 0);
-  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].input_sections->len > 0);
+  // Determine section counts and whether __DATA_CONST / __DATA exist.
+  ld->osecs[OSEC_STUBS].size = (uint64_t)ld->stub_count * STUB_SIZE;
+  ld->osecs[OSEC_GOT].size = (uint64_t)ld->got_count * sizeof(uint64_t);
+
+  int n_text_sects = (ld->osecs[OSEC_TEXT].input_sections->len > 0) + (ld->stub_count > 0) +
+                     (ld->osecs[OSEC_CSTRING].input_sections->len > 0);
+  int n_data_const_sects = (ld->got_count > 0) + (ld->osecs[OSEC_CONST].input_sections->len > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].input_sections->len > 0) + (ld->osecs[OSEC_BSS].input_sections->len > 0);
 
   ld->has_data_const = n_data_const_sects > 0;
   ld->has_data = n_data_sects > 0;
@@ -376,6 +578,16 @@ static bool ld_calc_address(LinkEditor *ld) {
   address = layout_out_section(&ld->osecs[OSEC_TEXT], address);
   ld->osecs[OSEC_TEXT].fileoff = ld->osecs[OSEC_TEXT].vmaddr - BASE_VMADDR;
 
+  if (ld->stub_count > 0) {
+    address = ALIGN(address, ld->osecs[OSEC_STUBS].align);
+    ld->osecs[OSEC_STUBS].vmaddr = address;
+    ld->osecs[OSEC_STUBS].fileoff = address - BASE_VMADDR;
+    address += ld->osecs[OSEC_STUBS].size;
+  }
+
+  address = layout_out_section(&ld->osecs[OSEC_CSTRING], address);
+  ld->osecs[OSEC_CSTRING].fileoff = ld->osecs[OSEC_CSTRING].vmaddr - BASE_VMADDR;
+
   ld->text_layout.filesize = ALIGN(address - BASE_VMADDR, PAGE_SIZE_VAL);
   ld->text_layout.vmsize = ld->text_layout.filesize;
 
@@ -387,6 +599,13 @@ static bool ld_calc_address(LinkEditor *ld) {
     ld->data_const_layout.vmaddr = next_vmaddr;
     ld->data_const_layout.fileoff = next_fileoff;
     uint64_t dc_cur = next_vmaddr;
+
+    if (ld->got_count > 0) {
+      dc_cur = ALIGN(dc_cur, 8);
+      ld->osecs[OSEC_GOT].vmaddr = dc_cur;
+      ld->osecs[OSEC_GOT].fileoff = next_fileoff + (dc_cur - next_vmaddr);
+      dc_cur += ld->osecs[OSEC_GOT].size;
+    }
 
     dc_cur = layout_out_section(&ld->osecs[OSEC_CONST], dc_cur);
     if (ld->osecs[OSEC_CONST].size > 0)
@@ -417,6 +636,23 @@ static bool ld_calc_address(LinkEditor *ld) {
     }
 
     uint64_t init_end = d_cur;
+
+    // __bss + common symbols (zerofill, no file space)
+    if (ld->osecs[OSEC_BSS].input_sections->len > 0 /*|| ld->common_syms->len > 0*/) {
+      d_cur = ALIGN(d_cur, ld->osecs[OSEC_BSS].align);
+      uint64_t bss_start = d_cur;
+      ld->osecs[OSEC_BSS].vmaddr = bss_start;
+      ld->osecs[OSEC_BSS].fileoff = 0;
+
+      for (int i = 0; i < ld->osecs[OSEC_BSS].input_sections->len; ++i) {
+        MachoSectionInfo *secinfo = ld->osecs[OSEC_BSS].input_sections->data[i];
+        uint64_t align = 1ULL << secinfo->sec->align;
+        d_cur = ALIGN(d_cur, align);
+        secinfo->address = d_cur;
+        d_cur += secinfo->sec->size;
+      }
+      ld->osecs[OSEC_BSS].size = d_cur - bss_start;
+    }
 
     uint64_t init_size = init_end - next_vmaddr;
     ld->data_layout.filesize = init_size > 0 ? ALIGN(init_size, PAGE_SIZE_VAL) : 0;
@@ -450,7 +686,9 @@ static void ld_load_elf_objects(LinkEditor *ld) {
 }
 
 static uint64_t resolve_reloc_target(LinkEditor *ld, const MachoObj *obj,
-                                     const struct relocation_info *rel) {
+                                     const struct relocation_info *rel,
+                                     ImportSym **out_imp) {
+  *out_imp = NULL;
   uint32_t symnum = RELOC_SYMBOLNUM(rel);
   if (!RELOC_EXTERN(rel)) {
     // Section-relative relocation (r_symbolnum is 1-based section index).
@@ -469,6 +707,12 @@ static uint64_t resolve_reloc_target(LinkEditor *ld, const MachoObj *obj,
   uint64_t addr = ld_symbol_address(ld, name);
   if (addr != (uint64_t)-1)
     return addr;
+
+  ImportSym *imp = table_get(ld->import_syms, name);
+  if (imp != NULL) {
+    *out_imp = imp;
+    return 0;
+  }
 
   error("Unresolved symbol during relocation: %s", sname);
 }
@@ -506,13 +750,18 @@ static int ld_resolve_relas(LinkEditor *ld) {
         uint64_t pc = sec->address + (uint32_t)rel->r_address;
         unsigned char *p = sec->content + (uint32_t)rel->r_address;
 
-        uint64_t target = resolve_reloc_target(ld, obj, rel);
+        ImportSym *imp;
+        uint64_t target = resolve_reloc_target(ld, obj, rel, &imp);
 
 #if XCC_TARGET_ARCH == XCC_ARCH_AARCH64
         switch (r_type) {
         case ARM64_RELOC_BRANCH26:
           {
             uint64_t dest = target;
+            if (imp != NULL) {
+              assert(imp->stub_index >= 0);
+              dest = ld->osecs[OSEC_STUBS].vmaddr + (uint64_t)imp->stub_index * STUB_SIZE;
+            }
             int64_t diff = (int64_t)(dest + (uint64_t)addend) - (int64_t)pc;
             uint32_t insn;
             memcpy(&insn, p, sizeof(insn));
@@ -556,7 +805,11 @@ static int ld_resolve_relas(LinkEditor *ld) {
             int64_t existing = 0;
             memcpy(&existing, p, 8);
             int64_t total_addend = existing + addend;
-            add_fixup(ld, pc, false, 0, target + (uint64_t)total_addend, 0);
+            if (imp != NULL) {
+              add_fixup(ld, pc, true, imp->ordinal, 0, total_addend);
+            } else {
+              add_fixup(ld, pc, false, 0, target + (uint64_t)total_addend, 0);
+            }
           } else {
             fprintf(stderr, "Unsupported ARM64_RELOC_UNSIGNED length: %u\n", RELOC_LENGTH(rel));
             ++error_count;
@@ -639,7 +892,7 @@ static int ld_resolve_relas(LinkEditor *ld) {
 
 static void ld_collect_section_data(LinkEditor *ld) {
   static const enum OutSecKind kDataKinds[] = {
-    OSEC_TEXT, OSEC_CONST, OSEC_DATA, OSEC_MOD_INIT_FUNC,
+    OSEC_TEXT, OSEC_CSTRING, OSEC_CONST, OSEC_DATA, OSEC_MOD_INIT_FUNC,
   };
   for (size_t k = 0; k < ARRAY_SIZE(kDataKinds); ++k) {
     OutSection *os = &ld->osecs[kDataKinds[k]];
@@ -780,6 +1033,17 @@ static void build_chained_fixups(LinkEditor *ld, DataStorage *out) {
   data_init(&sym_pool);
   data_push(&sym_pool, '\0');
 
+  for (int i = 0; i < ld->import_list->len; ++i) {
+    ImportSym *imp = ld->import_list->data[i];
+    uint32_t name_off = sym_pool.len;
+    data_append(&sym_pool, imp->name->chars, imp->name->bytes);
+    data_push(&sym_pool, '\0');
+
+    struct dyld_chained_import entry;
+    SET_DYLD_CHAINED_IMPORT(&entry, 1 /* /usr/lib/libSystem.B.dylib */, 0, name_off);
+    data_append(out, &entry, sizeof(entry));
+  }
+
   uint32_t symbols_offset = out->len;
   data_append(out, sym_pool.buf, sym_pool.len);
   data_align(out, 8);
@@ -788,7 +1052,7 @@ static void build_chained_fixups(LinkEditor *ld, DataStorage *out) {
   hdr.starts_offset = starts_offset;
   hdr.imports_offset = imports_offset;
   hdr.symbols_offset = symbols_offset;
-  hdr.imports_count = 0;
+  hdr.imports_count = ld->import_list->len;
   hdr.imports_format = DYLD_CHAINED_IMPORT;
   hdr.symbols_format = 0;
   memcpy(out->buf, &hdr, sizeof(hdr));
@@ -849,9 +1113,10 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
     }
   }
 
-  int n_text_sects = (ld->osecs[OSEC_TEXT].size > 0);
-  int n_data_const_sects = (ld->osecs[OSEC_CONST].size > 0);
-  int n_data_sects = (ld->osecs[OSEC_DATA].size > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0);
+  int n_text_sects = (ld->osecs[OSEC_TEXT].size > 0) + (ld->stub_count > 0) +
+                     (ld->osecs[OSEC_CSTRING].size > 0);
+  int n_data_const_sects = (ld->got_count > 0) + (ld->osecs[OSEC_CONST].size > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].size > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0) + (ld->osecs[OSEC_BSS].size > 0);
 
   uint32_t ncmds = ld->seg_count + 5;
   uint32_t sizeofcmds = calc_load_commands_size(n_text_sects, n_data_const_sects, n_data_sects);
@@ -893,6 +1158,10 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
     fwrite(&seg, sizeof(seg), 1, fp);
     if (ld->osecs[OSEC_TEXT].size > 0)
       write_section_header(fp, &ld->osecs[OSEC_TEXT]);
+    if (ld->stub_count > 0)
+      write_section_header(fp, &ld->osecs[OSEC_STUBS]);
+    if (ld->osecs[OSEC_CSTRING].size > 0)
+      write_section_header(fp, &ld->osecs[OSEC_CSTRING]);
   }
 
   // 3. __DATA_CONST
@@ -911,6 +1180,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
       .flags = SG_READ_ONLY,
     };
     fwrite(&seg, sizeof(seg), 1, fp);
+    if (ld->got_count > 0)
+      write_section_header(fp, &ld->osecs[OSEC_GOT]);
     if (ld->osecs[OSEC_CONST].size > 0)
       write_section_header(fp, &ld->osecs[OSEC_CONST]);
   }
@@ -935,6 +1206,8 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
       write_section_header(fp, &ld->osecs[OSEC_DATA]);
     if (ld->osecs[OSEC_MOD_INIT_FUNC].size > 0)
       write_section_header(fp, &ld->osecs[OSEC_MOD_INIT_FUNC]);
+    if (ld->osecs[OSEC_BSS].size > 0)
+      write_section_header(fp, &ld->osecs[OSEC_BSS]);
   }
 
   // 5. __LINKEDIT
@@ -1025,7 +1298,7 @@ static bool ld_output_exe(LinkEditor *ld, const char *ofn, uint64_t entry_addres
 
   // Write section contents.
   static const enum OutSecKind kEmitOrder[] = {
-    OSEC_TEXT,
+    OSEC_TEXT, OSEC_STUBS, OSEC_CSTRING,
     OSEC_GOT, OSEC_CONST,
     OSEC_DATA, OSEC_MOD_INIT_FUNC,
   };
@@ -1064,20 +1337,22 @@ int do_link_macho(Vector *sources, const Options *opts) {
 
   if (ld_resolve_symbols(ld, &unresolved) > 0)
     return 1;
-  if (unresolved.count > 0) {
-    fprintf(stderr, "Unresolved: #%d\n", unresolved.count);
-    const Name *name;
-    for (int it = 0; (it = table_iterate(&unresolved, it, &name, NULL)) != -1;) {
-      fprintf(stderr, "  %.*s\n", NAMES(name));
-    }
-    return 1;
-  }
+  // if (unresolved.count > 0) {
+  //   fprintf(stderr, "Unresolved: #%d\n", unresolved.count);
+  //   const Name *name;
+  //   for (int it = 0; (it = table_iterate(&unresolved, it, &name, NULL)) != -1;) {
+  //     fprintf(stderr, "  %.*s\n", NAMES(name));
+  //   }
+  //   return 1;
+  // }
 
   ld_collect_sections(ld);
 
   if (!ld_calc_address(ld))
     return 1;
   ld_load_elf_objects(ld);
+
+  generate_stubs_and_got(ld);
 
   int error_count = ld_resolve_relas(ld);
   if (error_count > 0)
