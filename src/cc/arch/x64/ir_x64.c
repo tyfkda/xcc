@@ -206,16 +206,6 @@ static void pop_caller_save_regs(Vector *saves, size_t offset) {
 
 //
 
-static bool is_got(const Name *name) {
-#if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
-  // TODO: How to detect the label is GOT?
-  return name->bytes >= 5 && strncmp(name->chars, "__std", 5) == 0;  // __stdinp, etc.
-#else
-  UNUSED(name);
-  return false;
-#endif
-}
-
 static void cmp_vregs(VReg *opr1, VReg *opr2, int cond) {
   if (opr1->flag & VRF_FLONUM) {
     assert((opr2->flag & (VRF_FLONUM | VRF_CONST)) == VRF_FLONUM);
@@ -259,10 +249,14 @@ static void ei_iofs(IR *ir) {
     label = MANGLE(label);
   label = quote_label(label);
   const char *dst = kReg64s[ir->dst->phys];
-  if (!is_got(ir->iofs.label))
-    LEA(LABEL_INDIRECT(label, ir->iofs.offset, RIP), dst);
-  else
-    MOV(LABEL_INDIRECT(GOTPCREL(label), ir->iofs.offset, RIP), dst);
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
+  if (ir->iofs.got) {
+    assert(ir->iofs.offset == 0);
+    MOV(LABEL_INDIRECT(GOTPCREL(label), 0, RIP), dst);
+    return;
+  }
+#endif
+  LEA(LABEL_INDIRECT(label, ir->iofs.offset, RIP), dst);
 }
 
 static void ei_sofs(IR *ir) {

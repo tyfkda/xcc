@@ -517,6 +517,8 @@ static bool constant_folding(RegAlloc *ra, IR *ir) {
 
 static inline void fold_biofs_addition(BB *bb, int i) {
   IR *ir = bb->irs->data[i];
+  if (ir->kind == IR_IOFS && ir->iofs.got)
+    return;
   if (i < bb->irs->len - 1) {
     IR *next = bb->irs->data[i + 1];
     if ((next->kind == IR_ADD || next->kind == IR_SUB) &&
