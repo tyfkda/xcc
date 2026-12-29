@@ -193,6 +193,8 @@ typedef struct {
   Table *symbol_table;  // <MachoObj*>
   Table *import_syms;  // <ImportSym*>
   Vector *import_list;  // <ImportSym*>
+  Table *local_got_syms;  // <LocalGotSym*>
+  Vector *local_got_list;  // <LocalGotSym*>
 
   OutSection osecs[OSEC_COUNT];
 
@@ -221,8 +223,8 @@ void ld_init(LinkEditor *ld, int nfiles) {
   ld->symbol_table = alloc_table();
   ld->import_syms = alloc_table();
   ld->import_list = new_vector();
-  // ld->local_got_syms = alloc_table();
-  // ld->local_got_list = new_vector();
+  ld->local_got_syms = alloc_table();
+  ld->local_got_list = new_vector();
   ld->seg_idx_data_const = -1;
   ld->seg_idx_data = -1;
   ld->seg_count = 0;
@@ -333,9 +335,15 @@ static uint32_t ensure_import_stub(LinkEditor *ld, ImportSym *imp) {
 }
 
 static uint32_t ensure_local_got(LinkEditor *ld, const Name *name) {
-(void)ld; (void)name;
-  assert(!"TODO");
-  return 0;
+  LocalGotSym *lg = table_get(ld->local_got_syms, name);
+  if (lg == NULL) {
+    lg = calloc_or_die(sizeof(*lg));
+    lg->name = name;
+    lg->got_index = (int32_t)(ld->got_count++);
+    table_put(ld->local_got_syms, name, lg);
+    vec_push(ld->local_got_list, lg);
+  }
+  return lg->got_index;
 }
 
 static void add_fixup(LinkEditor *ld, uint64_t vmaddr, bool is_bind, uint32_t ordinal,
@@ -505,14 +513,13 @@ static void generate_stubs_and_got(LinkEditor *ld) {
         add_fixup(ld, got_addr, true, imp->ordinal, 0, 0);
       }
     }
-    // for (int i = 0; i < ld->local_got_list->len; ++i) {
-    //   LocalGotSym *lg = ld->local_got_list->data[i];
-    //   MachoObj *ds = table_get(ld->symbol_table, lg->name);
-    //   assert(ds != NULL);
-    //   uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)lg->got_index * 8;
-    //   uint64_t target = get_defined_sym_address(ds, );
-    //   add_fixup(ld, got_addr, false, 0, target, 0);
-    // }
+    for (int i = 0; i < ld->local_got_list->len; ++i) {
+      LocalGotSym *lg = ld->local_got_list->data[i];
+      uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)lg->got_index * 8;
+      uint64_t target = ld_symbol_address(ld, lg->name);
+      assert(target != (uint64_t)-1);
+      add_fixup(ld, got_addr, false, 0, target, 0);
+    }
   }
 
   // Generate __stubs.
@@ -796,6 +803,35 @@ static int ld_resolve_relas(LinkEditor *ld) {
             }
             uint32_t imm12 = (((uint32_t)dest & 0xfffU) >> shift) & 0xfffU;
             insn = (insn & ~(0xfffU << 10)) | (imm12 << 10);
+            memcpy(p, &insn, sizeof(insn));
+          }
+          break;
+
+        case ARM64_RELOC_GOT_LOAD_PAGE21:
+        case ARM64_RELOC_GOT_LOAD_PAGEOFF12:
+          {
+            uint32_t got_idx;
+            if (imp != NULL) {
+              assert(imp->got_index >= 0);
+              got_idx = (uint32_t)imp->got_index;
+            } else {
+              const struct nlist_64 *sym = &obj->symtab[RELOC_SYMBOLNUM(rel)];
+              const Name *name = alloc_name(&obj->strtab[sym->n_un.n_strx], NULL, false);
+              LocalGotSym *lg = table_get(ld->local_got_syms, name);
+              assert(lg != NULL && lg->got_index >= 0);
+              got_idx = (uint32_t)lg->got_index;
+            }
+            uint64_t got_addr = ld->osecs[OSEC_GOT].vmaddr + (uint64_t)got_idx * 8;
+            uint32_t insn;
+            memcpy(&insn, p, sizeof(insn));
+            if (r_type == ARM64_RELOC_GOT_LOAD_PAGE21) {
+              int64_t page_diff = (int64_t)(got_addr >> 12) - (int64_t)(pc >> 12);
+              insn = (insn & ~0x60ffffe0U) | (((uint32_t)page_diff & 0x03U) << 29) |
+                     ((((uint32_t)page_diff >> 2) & 0x7ffffU) << 5);
+            } else {
+              uint32_t imm12 = (((uint32_t)got_addr & 0xfffU) >> 3) & 0xfffU;
+              insn = (insn & ~(0xfffU << 10)) | (imm12 << 10);
+            }
             memcpy(p, &insn, sizeof(insn));
           }
           break;
