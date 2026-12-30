@@ -91,7 +91,7 @@ cpp_SRCS:=$(wildcard $(CPP_DIR)/*.c) \
 as_SRCS:=$(wildcard $(AS_DIR)/*.c) \
 	$(wildcard $(AS_ARCH_DIR)/*.c) \
 	$(UTIL_DIR)/util.c $(UTIL_DIR)/bin_util.c $(UTIL_DIR)/table.c
-ld_SRCS:=$(wildcard $(LD_DIR)/*.c) $(UTIL_DIR)/archive.c \
+ld_SRCS:=$(wildcard $(LD_DIR)/*.c) $(wildcard $(LD_DIR)/elf/*.c) $(UTIL_DIR)/archive.c \
 	$(UTIL_DIR)/util.c $(UTIL_DIR)/bin_util.c $(UTIL_DIR)/table.c
 
 src_as_CFLAGS:=-I$(AS_DIR)
@@ -130,7 +130,7 @@ $(OBJ_DIR)/%.o: $(1)/%.c $(PARENT_DEPS)
 		-c -o $$@ $$<
 endef
 XCC_SRC_DIRS:=$(XCC_DIR) $(CC1_FE_DIR) $(CC1_BE_DIR) $(CC1_DIR) $(CC1_ARCH_DIR) $(CPP_DIR) \
-	$(AS_DIR) $(AS_ARCH_DIR) $(LD_DIR) $(UTIL_DIR) $(DEBUG_DIR)
+	$(AS_DIR) $(AS_ARCH_DIR) $(LD_DIR) $(LD_DIR)/elf $(UTIL_DIR) $(DEBUG_DIR)
 $(foreach D, $(XCC_SRC_DIRS), $(eval $(call DEFINE_OBJ_TARGET,$(D))))
 
 $(OBJ_DIR):

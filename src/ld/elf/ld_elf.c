@@ -1,7 +1,7 @@
 #include "../config.h"
 
 #if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
-#include "ld.h"
+#include "../ld.h"
 
 #include <assert.h>
 #include <fcntl.h>
