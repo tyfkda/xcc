@@ -178,6 +178,12 @@ typedef struct {
 //
 
 typedef struct {
+  const Name *name;
+  const struct nlist_64 *sym;
+  uint64_t address;
+} CommonSym;
+
+typedef struct {
   uint64_t vmaddr, fileoff, filesize, vmsize;
 } SegmentLayout;
 
@@ -195,6 +201,8 @@ typedef struct {
   Vector *import_list;  // <ImportSym*>
   Table *local_got_syms;  // <LocalGotSym*>
   Vector *local_got_list;  // <LocalGotSym*>
+  Table *common_syms;  // <CommonSym*>
+  Vector *common_list;  // <CommonSym*>
 
   OutSection osecs[OSEC_COUNT];
 
@@ -225,6 +233,8 @@ void ld_init(LinkEditor *ld, int nfiles) {
   ld->import_list = new_vector();
   ld->local_got_syms = alloc_table();
   ld->local_got_list = new_vector();
+  ld->common_syms = alloc_table();
+  ld->common_list = new_vector();
   ld->seg_idx_data_const = -1;
   ld->seg_idx_data = -1;
   ld->seg_count = 0;
@@ -318,6 +328,11 @@ static uint64_t ld_symbol_address(LinkEditor *ld, const Name *name) {
   if (obj != NULL) {
     struct nlist_64 *sym = table_get(obj->symbol_table, name);
     assert(sym != NULL);
+    if (sym_is_common(sym)) {
+      CommonSym *cs = table_get(ld->common_syms, name);
+      assert(cs != NULL);
+      return cs->address;
+    }
     return macho_sym_address(obj, sym);
   }
   uint64_t addr;
@@ -453,6 +468,26 @@ static int ld_resolve_symbols(LinkEditor *ld, Table *unresolved) {
     dlclose(libsystem);
   }
 
+  // Collect final common symbols.
+  {
+    const Name *name;
+    MachoObj *obj;
+    for (int it = 0; (it = table_iterate(ld->symbol_table, it, &name, (void**)&obj)) != -1; ) {
+      struct nlist_64 *sym = table_get(obj->symbol_table, name);
+      if (sym != NULL && sym_is_common(sym)) {
+        CommonSym *cs = calloc_or_die(sizeof(*cs));
+        cs->name = name;
+        cs->sym = sym;
+        table_put(ld->common_syms, name, cs);
+        vec_push(ld->common_list, cs);
+        uint32_t align_pow = GET_COMM_ALIGN(sym->n_desc);
+        uint64_t align = align_pow > 0 ? (1ULL << align_pow) : 8;
+        if (align > ld->osecs[OSEC_BSS].align)
+          ld->osecs[OSEC_BSS].align = align;
+      }
+    }
+  }
+
   return error_count;
 }
 
@@ -585,7 +620,7 @@ static bool ld_calc_address(LinkEditor *ld) {
   int n_text_sects = (ld->osecs[OSEC_TEXT].input_sections->len > 0) + (ld->stub_count > 0) +
                      (ld->osecs[OSEC_CSTRING].input_sections->len > 0);
   int n_data_const_sects = (ld->got_count > 0) + (ld->osecs[OSEC_CONST].input_sections->len > 0);
-  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].input_sections->len > 0) + (ld->osecs[OSEC_BSS].input_sections->len > 0);
+  int n_data_sects = (ld->osecs[OSEC_DATA].input_sections->len > 0) + (ld->osecs[OSEC_MOD_INIT_FUNC].input_sections->len > 0) + (ld->osecs[OSEC_BSS].input_sections->len > 0 || ld->common_list->len > 0);
 
   ld->has_data_const = n_data_const_sects > 0;
   ld->has_data = n_data_sects > 0;
@@ -667,7 +702,7 @@ static bool ld_calc_address(LinkEditor *ld) {
     uint64_t init_end = d_cur;
 
     // __bss + common symbols (zerofill, no file space)
-    if (ld->osecs[OSEC_BSS].input_sections->len > 0 /*|| ld->common_syms->len > 0*/) {
+    if (ld->osecs[OSEC_BSS].input_sections->len > 0 || ld->common_list->len > 0) {
       d_cur = ALIGN(d_cur, ld->osecs[OSEC_BSS].align);
       uint64_t bss_start = d_cur;
       ld->osecs[OSEC_BSS].vmaddr = bss_start;
@@ -679,6 +714,14 @@ static bool ld_calc_address(LinkEditor *ld) {
         d_cur = ALIGN(d_cur, align);
         secinfo->address = d_cur;
         d_cur += secinfo->sec->size;
+      }
+      for (int i = 0; i < ld->common_list->len; ++i) {
+        CommonSym *cs = ld->common_list->data[i];
+        uint32_t align_pow = GET_COMM_ALIGN(cs->sym->n_desc);
+        uint64_t align = align_pow > 0 ? (1ULL << align_pow) : 8;
+        d_cur = ALIGN(d_cur, align);
+        cs->address = d_cur;
+        d_cur += cs->sym->n_value;
       }
       ld->osecs[OSEC_BSS].size = d_cur - bss_start;
     }

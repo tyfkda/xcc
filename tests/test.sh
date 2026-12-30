@@ -311,7 +311,7 @@ function test_link() {
   echo 'int foo() {return 2;}' > tmp_link_dupsym2.c
   link_error 'Duplicate function symbol' tmp_link_dupsym1.c tmp_link_dupsym2.c
 
-  echo 'int foo; int main(){return 0;}' > tmp_link_dupcomm1.c
+  echo 'int foo; int main(){return foo;}' > tmp_link_dupcomm1.c
   echo 'int foo;' > tmp_link_dupcomm2.c
   link_error 'Duplicate comm symbol'              tmp_link_dupcomm1.c tmp_link_dupcomm2.c
   link_success "allowed with '-fcommon'" -fcommon tmp_link_dupcomm1.c tmp_link_dupcomm2.c
