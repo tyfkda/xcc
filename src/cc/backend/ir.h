@@ -156,6 +156,7 @@ typedef struct IR {
       const Name *label;
       int64_t offset;
       bool global;
+      bool got;
     } iofs;
     struct {
       int64_t offset;
@@ -207,7 +208,7 @@ VReg *new_ir_unary(enum IrKind kind, VReg *opr, enum VRegSize vsize);
 IR *new_ir_load(VReg *opr, int64_t offset, enum VRegSize vsize, int vflag);
 IR *new_ir_mov(VReg *dst, VReg *src);
 IR *new_ir_bofs(FrameInfo *fi);
-IR *new_ir_iofs(const Name *label, bool global);
+IR *new_ir_iofs(const Name *label, bool global, bool got);
 IR *new_ir_sofs(VReg *offset);
 IR *new_ir_store(VReg *dst, int64_t offset, VReg *src);
 IR *new_ir_cond(VReg *opr1, VReg *opr2, enum ConditionKind cond);

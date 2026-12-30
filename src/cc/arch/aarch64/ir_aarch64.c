@@ -293,21 +293,6 @@ void mov_immediate(const char *dst, int64_t value, bool b64, bool is_unsigned) {
   }
 }
 
-static bool is_got(const Name *name) {
-#if defined(USE_SYS_LD)
-# if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
-  // TODO: How to detect the label is GOT?
-  return name->bytes >= 5 && strncmp(name->chars, "__std", 5) == 0;  // __stdinp, etc.
-# else
-  // TODO: How to detect the label is GOT?
-  return name->bytes >= 3 && strncmp(name->chars, "std", 3) == 0;  // stdin, etc.
-# endif
-#else
-   UNUSED(name);
-   return false;
-#endif
-}
-
 static void cmp_vregs(VReg *opr1, VReg *opr2) {
   assert(opr1 != NULL && opr2 != NULL);
   if (opr1->flag & VRF_FLONUM) {
@@ -354,13 +339,16 @@ static void ei_iofs(IR *ir) {
     label = MANGLE(label);
   label = quote_label(label);
   const char *dst = kReg64s[ir->dst->phys];
-  if (!is_got(ir->iofs.label)) {
-    ADRP(dst, LABEL_AT_PAGE(label, ir->iofs.offset));
-    ADD(dst, dst, LABEL_AT_PAGEOFF(label, ir->iofs.offset));
-  } else {
-    ADRP(dst, LABEL_AT_GOTPAGE(label, ir->iofs.offset));
-    LDR(dst, fmt("[%s,#%s]", dst, LABEL_AT_GOTPAGEOFF(label, ir->iofs.offset)));
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE || defined(USE_SYS_LD)
+  if (ir->iofs.got) {
+    assert(ir->iofs.offset == 0);
+    ADRP(dst, LABEL_AT_GOTPAGE(label, 0));
+    LDR(dst, fmt("[%s,#%s]", dst, LABEL_AT_GOTPAGEOFF(label, 0)));
+    return;
   }
+#endif
+  ADRP(dst, LABEL_AT_PAGE(label, ir->iofs.offset));
+  ADD(dst, dst, LABEL_AT_PAGEOFF(label, ir->iofs.offset));
 }
 
 static void ei_sofs(IR *ir) {

@@ -249,10 +249,11 @@ IR *new_ir_bofs(FrameInfo *fi) {
   return ir;
 }
 
-IR *new_ir_iofs(const Name *label, bool global) {
+IR *new_ir_iofs(const Name *label, bool global, bool got) {
   IR *ir = new_ir(IR_IOFS);
   ir->iofs.label = label;
   ir->iofs.global = global;
+  ir->iofs.got = got;
   ir->iofs.offset = 0;
   ir->dst = reg_alloc_spawn(curra, vtVoidPtr, VRF_UNSIGNED);
   return ir;

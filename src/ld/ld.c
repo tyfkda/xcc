@@ -7,7 +7,11 @@
 
 #include "util.h"
 
+#if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
 static const char kDefaultEntryName[] = "_start";
+#elif XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
+static const char kDefaultEntryName[] = "_main";
+#endif
 
 // search 'libXXX.a' from library paths.
 static const char *search_library(Vector *lib_paths, const char *libname) {
@@ -29,10 +33,11 @@ static void usage(FILE *fp) {
       fp,
       "Usage: ld [options] file...\n"
       "Options:\n"
-      "  -o <filename>       Set output filename (Default: Standard output)\n"
+      "  -o <filename>       Set output filename (Default: a.out)\n"
       "  -l <name>           Add library\n"
       "  -L <path>           Add library path\n"
-      "  -e <funcname>       Set entry function (Default: _start)\n"
+      "  -e <funcname>       Set entry function (Default: %s)\n",
+      kDefaultEntryName
   );
 }
 
@@ -76,7 +81,7 @@ static Vector *parse_options(int argc, char *argv[], Options *opts) {
       exit(0);
     case OPT_VERSION:
       show_version("ld", XCC_TARGET_ARCH);
-      break;
+      exit(0);
     case 'o':
       opts->ofn = optarg;
       break;
@@ -89,8 +94,10 @@ static Vector *parse_options(int argc, char *argv[], Options *opts) {
         if (path != NULL) {
           vec_push(sources, path);
         } else {
+#if XCC_TARGET_PLATFORM != XCC_PLATFORM_APPLE
           fprintf(stderr, "%s: library not found\n", optarg);
           ++error_count;
+#endif
         }
       }
       break;
@@ -126,9 +133,13 @@ int main(int argc, char *argv[]) {
     opts.ofn = "a.out";
 
 #if XCC_TARGET_PLATFORM == XCC_PLATFORM_POSIX
-  extern int do_link(Vector *sources, const Options *opts);
-  return do_link(sources, &opts);
+  #define DO_LINK  do_link_elf
+#elif XCC_TARGET_PLATFORM == XCC_PLATFORM_APPLE
+  #define DO_LINK  do_link_macho
 #else
   error("linking not supported on this platform");
 #endif
+
+  extern int DO_LINK(Vector *sources, const Options *opts);
+  return DO_LINK(sources, &opts);
 }

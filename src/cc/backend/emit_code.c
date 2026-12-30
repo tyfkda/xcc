@@ -329,7 +329,7 @@ int insert_const_float(VReg **pvreg, Vector *irs, int i) {
   VReg *c = *pvreg;
   assert((c->flag & (VRF_FLONUM | VRF_CONST)) == (VRF_FLONUM | VRF_CONST));
 
-  IR *iofs = new_ir_iofs(c->flonum.label, false);
+  IR *iofs = new_ir_iofs(c->flonum.label, false, false);
   vec_insert(irs, i++, iofs);
 
   IR *load = new_ir_load(iofs->dst, 0, c->vsize, c->flag & VRF_MASK);

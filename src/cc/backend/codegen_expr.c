@@ -232,8 +232,13 @@ static VReg *gen_ref_sub(Expr *expr) {
       const VarInfo *varinfo = scope_find(expr->var.scope, name, &scope);
       assert(varinfo != NULL && scope == expr->var.scope);
       bool global = false;
+      bool got = false;
       if (is_global_scope(scope)) {
         global = (varinfo->storage & VS_STATIC) == 0;
+        if (global) {
+          got = varinfo->type->kind == TY_FUNC ? (varinfo->global.func == NULL)
+                                               : ((varinfo->storage & VS_EXTERN) != 0);
+        }
       } else {
         if (is_local_storage(varinfo)) {
 #if STRUCT_ARG_AS_POINTER
@@ -246,12 +251,14 @@ static VReg *gen_ref_sub(Expr *expr) {
 #endif
           return new_ir_bofs(varinfo->local.frameinfo)->dst;
         }
-        if (varinfo->storage & VS_STATIC)
+        if (varinfo->storage & VS_STATIC) {
           name = varinfo->static_.svar->ident->ident;
-        else
+        } else {
           global = true;
+          got = true;
+        }
       }
-      return new_ir_iofs(name, global)->dst;
+      return new_ir_iofs(name, global, got)->dst;
     }
   case EX_DEREF:
     return gen_expr(expr->unary.sub);

@@ -13,6 +13,9 @@
 #define N_PBUD  0xc
 #define N_INDR  0xa
 
+#define	NO_SECT   0
+#define MAX_SECT  255
+
 #define N_WEAK_DEF  0x0080
 
 struct nlist_64 {
