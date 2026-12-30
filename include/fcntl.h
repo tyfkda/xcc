@@ -4,9 +4,6 @@
 #define O_WRONLY  (01)
 #define O_RDWR    (02)
 #define O_ACCMODE (03)
-#define O_CREAT   (0100)
-#define O_EXCL    (0200)
-#define O_TRUNC   (01000)
 
 #define S_IRUSR         (0400)
 #define S_IWUSR         (0200)
@@ -25,8 +22,14 @@
 #endif
 
 #ifdef __MACH__  // Running on Apple platform.
-#define O_APPEND  (8)
+#define O_APPEND  (0x0008)
+#define O_CREAT   (0x0200)
+#define O_TRUNC   (0x0400)
+#define O_EXCL    (0x0800)
 #else
+#define O_CREAT   (0100)
+#define O_EXCL    (0200)
+#define O_TRUNC   (01000)
 #define O_APPEND  (02000)
 #endif
 
