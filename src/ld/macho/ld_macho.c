@@ -298,13 +298,32 @@ void ld_load(LinkEditor *ld, int i, const char *filename) {
   }
 }
 
+static bool lookup_synthetic_symbol(const Name *name, uint64_t *out_addr) {
+  static const char *const kSyntheticNames[] = {
+    "___dso_handle",
+    "__mh_execute_header",
+  };
+  for (size_t i = 0; i < ARRAY_SIZE(kSyntheticNames); ++i) {
+    if (name->bytes == (int)strlen(kSyntheticNames[i]) &&
+        memcmp(name->chars, kSyntheticNames[i], name->bytes) == 0) {
+      *out_addr = BASE_VMADDR;
+      return true;
+    }
+  }
+  return false;
+}
+
 static uint64_t ld_symbol_address(LinkEditor *ld, const Name *name) {
   MachoObj *obj = table_get(ld->symbol_table, name);
-  if (obj == NULL)
-    return (uint64_t)-1;
-  struct nlist_64 *sym = table_get(obj->symbol_table, name);
-  assert(sym != NULL);
-  return macho_sym_address(obj, sym);
+  if (obj != NULL) {
+    struct nlist_64 *sym = table_get(obj->symbol_table, name);
+    assert(sym != NULL);
+    return macho_sym_address(obj, sym);
+  }
+  uint64_t addr;
+  if (lookup_synthetic_symbol(name, &addr))
+    return addr;
+  return (uint64_t)-1;
 }
 
 static ImportSym *get_or_add_import(LinkEditor *ld, const Name *name) {
@@ -415,6 +434,9 @@ static int ld_resolve_symbols(LinkEditor *ld, Table *unresolved) {
     }
     const Name *name;
     for (int it = 0; (it = table_iterate(unresolved, it, &name, NULL)) != -1; ) {
+      uint64_t dummy;
+      if (lookup_synthetic_symbol(name, &dummy))
+        continue;
       bool found = false;
       if (name->bytes > 1 && name->chars[0] == '_') {
         assert(name->chars[name->bytes] == '\0');  // Assume all symbol names are nul-terminated.
