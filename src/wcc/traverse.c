@@ -625,8 +625,7 @@ static inline bool is_just_after(Stmt *label, Stmt *block) {
   Vector *stmts = parent->block.stmts;  // Assume block_for_label.stmts is same place.
 
   // block_for_label must be placed at the top of stmts.
-  return stmts->data[0] == block &&
-         stmts->len > 1 && stmts->data[1] == label;
+  return stmts->len > 1 && stmts->data[0] == block && stmts->data[1] == label;
 }
 
 static void traverse_goto(Stmt *stmt) {
@@ -706,7 +705,7 @@ static void traverse_stmt(Stmt *stmt) {
   case ST_BREAK:  break;
   case ST_CONTINUE:  break;
   case ST_GOTO:  break;  // goto is handled after all labels are processed.
-  case ST_LABEL:  assert(false); break;
+  case ST_LABEL:  traverse_stmt(stmt->label.stmt); break;
   case ST_VARDECL:  traverse_vardecl(stmt->vardecl); break;
   case ST_ASM:  break;
   }

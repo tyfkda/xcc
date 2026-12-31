@@ -41,6 +41,7 @@ function test_goto() {
   compile_error 'goto dup-label' 'int main(){ label: goto label; label:; }'
   compile_error 'label without next statement' 'int main(){ goto label; label: }'
   compile_error 'unused label' 'int main(){ label:; }'
+  try_direct 'label w/o block' 0 'int main() { int x = 0; if (x) label: return 1; return 0; } //-WNOERR'
 
   # wcc only supports exiting-from-inner goto.
   compile_error 'jump to above is prohibited on wcc' 'int main(void){
