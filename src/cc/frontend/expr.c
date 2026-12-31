@@ -490,15 +490,13 @@ case EX_RSHIFT:  value = lval >> rval; break; \
       return NULL;
     }
 #endif
-    Fixnum lval = rhs->fixnum;
+    Fixnum lval = lhs->fixnum;
     switch (kind) {
     case EX_MUL:
       if (lval == 0)
         return new_expr_bop(EX_COMMA, lhs->type, tok, rhs, lhs);  // 0
       if (lval == -1)
         return new_expr_unary(EX_NEG, rhs->type, rhs->token, rhs);  // -rhs
-      // Fallthrough.
-    case EX_DIV:
       if (lval == 1)
         return rhs;  // no effect.
       break;
