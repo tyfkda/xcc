@@ -1146,6 +1146,9 @@ TEST(basic) {
     char buf[16] = "";
     selector ? (void)strcpy(buf, "true") : (void)strcpy(buf, "false");
     EXPECT_STREQ("ternary void", "false", buf);
+
+    enum { E = 1 ? 37 : 0 };
+    EXPECT("ternary for constant",  37, E);
   }
   {
     typedef struct {
