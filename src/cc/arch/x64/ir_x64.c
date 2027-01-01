@@ -2,6 +2,7 @@
 #include "ir.h"
 
 #include <assert.h>
+#include <limits.h>  // CHAR_BIT
 #include <stdlib.h>
 #include <string.h>
 
@@ -102,6 +103,14 @@ const RegAllocSettings kArchRegAllocSettings = {
 #endif
   },
 };
+
+#ifndef __NO_FLONUM
+_Static_assert(PHYSICAL_REG_MAX + PHYSICAL_FREG_MAX <= sizeof(unsigned long) * CHAR_BIT,
+               "Too many physical registers");
+#else
+_Static_assert(PHYSICAL_REG_MAX <= sizeof(unsigned long) * CHAR_BIT,
+               "Too many physical registers");
+#endif
 
 //
 

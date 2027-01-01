@@ -13,7 +13,6 @@
 #define PRINTF_BUFSIZ  (32)
 #define MIN(a, b)  ((a) < (b) ? (a) : (b))
 #define SIGN(p)  ((p) ? '+' : '-')
-#define STATIC_ASSERT(cond)  char __dummy[(cond) ? 0 : -1]; (void)__dummy
 
 static const char kHexDigits[] = "0123456789abcdef";
 static const char kUpperHexDigits[] = "0123456789ABCDEF";
@@ -41,7 +40,7 @@ static void putpadding(FILE *fp, int m, char padding) {
 static int snprintullong(FILE *fp, unsigned long long x, int base, const char *digits, int order,
                          int padding) {
   char buf[32];
-  STATIC_ASSERT(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
+  static_assert(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
   unsigned int i = 0, o = 0;
 
   do {
@@ -319,7 +318,7 @@ static int printflonum(FILE *fp, long double x, int conv, int width, int prec, b
 int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
   char buf[PRINTF_BUFSIZ];
 #define bufend  (buf + sizeof(buf))
-  STATIC_ASSERT(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
+  static_assert(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
 
   const unsigned char *fmt = (const unsigned char*)fmt_;
   int c, i;

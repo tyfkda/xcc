@@ -61,6 +61,7 @@ static const struct {
   {"__attribute__", TK_ATTRIBUTE},
   {"_Noreturn", TK_NORETURN},
   {"_Generic", TK_GENERIC},
+  {"_Static_assert", TK_STATIC_ASSERT}, {"static_assert", TK_STATIC_ASSERT},
   {"__auto_type", TK_AUTO_TYPE},
   {"typeof", TK_TYPEOF}, {"__typeof", TK_TYPEOF}, {"__typeof__", TK_TYPEOF},
 };

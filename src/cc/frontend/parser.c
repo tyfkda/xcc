@@ -310,7 +310,37 @@ static Vector *parse_vardecl_cont(Type *type, ParsedTypeInfo *tinfo) {
   return decls;
 }
 
+static void parse_static_assert(const Token *tok) {
+  consume(TK_LPAR, "`(' expected");
+  Expr *expr = parse_const_fixnum();
+  const Token *msg = NULL;
+  if (match(TK_COMMA)) {
+    msg = consume(TK_STR, "string literal expected");
+    if (msg != NULL && msg->str.kind != STR_CHAR) {
+      parse_error(PE_NOFATAL, msg, "wide string literal not allowed");
+      msg = NULL;
+    }
+  }
+  consume(TK_RPAR, "`)' expected");
+  consume(TK_SEMICOL, "`;' expected");
+
+  if (expr != NULL && expr->fixnum == 0) {
+    if (msg != NULL) {
+      parse_error(PE_NOFATAL, tok, "static assertion failed: %.*s",
+                  (int)(msg->str.len > 0 ? msg->str.len - 1 : 0), msg->str.buf);
+    } else {
+      parse_error(PE_NOFATAL, tok, "static assertion failed");
+    }
+  }
+}
+
 static bool parse_vardecl(Vector *stmts) {
+  Token *tok;
+  if ((tok = match(TK_STATIC_ASSERT)) != NULL) {
+    parse_static_assert(tok);
+    return true;
+  }
+
   ParsedTypeInfo tinfo;
   Type *type = parse_var_def(NULL, &tinfo);
   if (type == NULL)
@@ -1150,6 +1180,10 @@ static Declaration *parse_declaration(Vector *decls) {
   if ((tok = match(TK_ASM)) != NULL) {
     Stmt *asm_ = parse_asm(tok);
     return new_decl_asm(tok, &asm_->asm_);
+  }
+  if ((tok = match(TK_STATIC_ASSERT)) != NULL) {
+    parse_static_assert(tok);
+    return NULL;
   }
 
   ParsedTypeInfo tinfo;

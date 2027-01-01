@@ -495,7 +495,8 @@ static inline ArgInfo *collect_funargs(const Type *functype, Vector *args, Funca
 #endif
   work->offset = offset;
   work->stack_arg_count = stack_arg_count;
-  assert(sizeof(work->reg_arg_count) == sizeof(reg_arg_count));
+  _Static_assert(sizeof(work->reg_arg_count) == sizeof(reg_arg_count),
+                 "reg_arg_count size mismatch");
   memcpy(work->reg_arg_count, reg_arg_count, sizeof(work->reg_arg_count));
 
   return arg_infos;
