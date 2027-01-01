@@ -1,6 +1,8 @@
 #include "stdio.h"
+#include "printf.h"
 
 #include "ctype.h"
+#include "errno.h"
 #include "limits.h"
 #include "stdarg.h"
 #include "stdbool.h"
@@ -11,6 +13,7 @@
 #include "_file.h"  // _fputc
 
 #define PRINTF_BUFSIZ  (32)
+#define MAX_PRINTF_ARGS  (8)
 #define MIN(a, b)  ((a) < (b) ? (a) : (b))
 #define SIGN(p)  ((p) ? '+' : '-')
 #define STATIC_ASSERT(cond)  char __dummy[(cond) ? 0 : -1]; (void)__dummy
@@ -70,7 +73,7 @@ static char *snprintullong2(char *bufend, unsigned long long x, int base, const 
 static int snprintstr(FILE *fp, const char *s, int order, int suborder, bool leftalign,
                       char padding) {
   size_t len = strlen(s);
-  if (suborder > 0)
+  if (suborder >= 0)
     len = MIN(len, (unsigned int)suborder);
   if (order <= 0 || len >= (unsigned int)order) {
     putnstr(fp, len, s);
@@ -316,33 +319,25 @@ static int printflonum(FILE *fp, long double x, int conv, int width, int prec, b
 }
 #endif
 
-struct printf_info {
-  wchar_t spec;  // Format letter
-  wchar_t pad;   // Padding
-  int width;
-  int prec;      // Precision
-  unsigned char left;      // -n
-  unsigned char showsign;  // +
-  unsigned char alt;       // #
-  unsigned char nlong;
-};
-
-typedef int (*printf_function)(FILE *stream, const struct printf_info *info,
-                               const void *const *args);
-
-int fmt_d(FILE *stream, const struct printf_info *info, const void *const *args) {
+static int fmt_d(FILE *stream, const struct printf_info *info, const void *const *args) {
   long long x;
-  switch (info->nlong) {
-  case 0:  x = *(int*)args[0]; break;
-  case 1:  x = *(long*)args[0]; break;
-  default: x = *(long long*)args[0]; break;  // case 2:
-  }
+  if (info->is_long_double)
+    x = *(const long long*)args[0];
+  else if (info->is_long)
+    x = *(const long*)args[0];
+  else if (info->is_short)
+    x = (short)*(const int*)args[0];
+  else if (info->is_char)
+    x = (signed char)*(const int*)args[0];
+  else
+    x = *(const int*)args[0];
 
   char buf[PRINTF_BUFSIZ];
 #define bufend  (buf + sizeof(buf))
+  STATIC_ASSERT(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
 
   bool negative = x < 0;
-  unsigned long long ux = negative ? -x : x;
+  unsigned long long ux = negative ? -(unsigned long long)x : (unsigned long long)x;
   int order = info->width;
   int o = 0;
   if (negative || order > 0 || info->showsign)
@@ -353,18 +348,26 @@ int fmt_d(FILE *stream, const struct printf_info *info, const void *const *args)
     order = info->prec;
     pad = '0';
   }
-  o += snprintstr(stream, p, order, info->prec, info->left, pad);
+  o += snprintstr(stream, p, order, -1, info->left, pad);
   return o;
 #undef bufend
 }
 
-int fmt_u(FILE *stream, const struct printf_info *info, const void *const *args) {
-  unsigned long long x;
-  switch (info->nlong) {
-  case 0:  x = *(unsigned int*)args[0]; break;
-  case 1:  x = *(unsigned long*)args[0]; break;
-  default: x = *(unsigned long long*)args[0]; break;  // case 2:
-  }
+static unsigned long long read_unsigned_arg(const struct printf_info *info,
+                                            const void *const *args) {
+  if (info->is_long_double)
+    return *(const unsigned long long*)args[0];
+  if (info->is_long)
+    return *(const unsigned long*)args[0];
+  if (info->is_short)
+    return (unsigned short)*(const unsigned int*)args[0];
+  if (info->is_char)
+    return (unsigned char)*(const unsigned int*)args[0];
+  return *(const unsigned int*)args[0];
+}
+
+static int fmt_u(FILE *stream, const struct printf_info *info, const void *const *args) {
+  unsigned long long x = read_unsigned_arg(info, args);
 
   char buf[PRINTF_BUFSIZ];
 #define bufend  (buf + sizeof(buf))
@@ -372,26 +375,20 @@ int fmt_u(FILE *stream, const struct printf_info *info, const void *const *args)
   char *p = snprintullong2(bufend, x, 10, kHexDigits);
   if (info->showsign)
     *(--p) = '+';
-  return snprintstr(stream, p, info->width, info->prec, info->left, info->pad);
+  return snprintstr(stream, p, info->width, -1, info->left, info->pad);
 #undef bufend
 }
 
-int fmt_x(FILE *stream, const struct printf_info *info, const void *const *args) {
-  unsigned long long x;
-  switch (info->nlong) {
-  case 0:  x = *(unsigned int*)args[0]; break;
-  case 1:  x = *(unsigned long*)args[0]; break;
-  default: x = *(unsigned long long*)args[0]; break;  // case 2:
-  }
+static int fmt_x(FILE *stream, const struct printf_info *info, const void *const *args) {
+  unsigned long long x = read_unsigned_arg(info, args);
 
-  const char *digits = info->spec == 'x' ? kHexDigits : kUpperHexDigits;
+  const char *digits = info->spec == 'X' ? kUpperHexDigits : kHexDigits;
   int base = info->spec == 'o' ? 8 : 16;
   return snprintullong(stream, x, base, digits, info->width, info->pad);
 }
-#define fmt_X  fmt_x
 
-int fmt_p(FILE *stream, const struct printf_info *info, const void *const *args) {
-  void *x = *(void**)args[0];
+static int fmt_p(FILE *stream, const struct printf_info *info, const void *const *args) {
+  void *x = *(void *const *)args[0];
 
   char buf[PRINTF_BUFSIZ];
 #define bufend  (buf + sizeof(buf))
@@ -400,23 +397,25 @@ int fmt_p(FILE *stream, const struct printf_info *info, const void *const *args)
   p -= 2;
   p[0] = '0';
   p[1] = 'x';
-  return snprintstr(stream, p, info->width, info->prec, info->left, info->pad);
+  return snprintstr(stream, p, info->width, -1, info->left, info->pad);
 #undef bufend
 }
 
-int fmt_s(FILE *stream, const struct printf_info *info, const void *const *args) {
-  const char *s = (const char*)args[0];
+static int fmt_s(FILE *stream, const struct printf_info *info, const void *const *args) {
+  const char *s = *(const char *const *)args[0];
+  if (s == NULL)
+    s = "(null)";
   return snprintstr(stream, s, info->width, info->prec, info->left, ' ');
 }
 
-int fmt_c(FILE *stream, const struct printf_info *info, const void *const *args) {
+static int fmt_c(FILE *stream, const struct printf_info *info, const void *const *args) {
   (void)info;
-  int c = *(int*)args[0];
+  int c = *(const int*)args[0];
   _fputc(c, stream);
   return 1;
 }
 
-int fmt_percent(FILE *stream, const struct printf_info *info, const void *const *args) {
+static int fmt_percent(FILE *stream, const struct printf_info *info, const void *const *args) {
   (void)info;
   (void)args;
   _fputc('%', stream);
@@ -424,42 +423,145 @@ int fmt_percent(FILE *stream, const struct printf_info *info, const void *const 
 }
 
 #ifndef __NO_FLONUM
-int fmt_g(FILE *stream, const struct printf_info *info, const void *const *args) {
-  long double x;
-  switch (info->nlong) {
-  case 0:  x = *(double*)args[0]; break;
-  default: x = *(long double*)args[0]; break;
-  }
+static int fmt_f(FILE *stream, const struct printf_info *info, const void *const *args) {
+  long double x = info->is_long_double ? *(const long double*)args[0] : *(const double*)args[0];
   return printflonum(stream, x, info->spec, info->width, info->prec, info->showsign, info->left,
                      info->pad, info->alt);
 }
-#define fmt_f  fmt_g
 #endif
 
-static printf_function table[('z' + 1) - 'A'] = {
-  ['d' - 'A'] = fmt_d,
-  ['i' - 'A'] = fmt_d,
-  ['u' - 'A'] = fmt_u,
-  ['x' - 'A'] = fmt_x,
-  ['X' - 'A'] = fmt_X,
-  ['o' - 'A'] = fmt_x,
-  ['p' - 'A'] = fmt_p,
-  ['s' - 'A'] = fmt_s,
-  ['c' - 'A'] = fmt_c,
-  // ['%' - 'A'] = fmt_percent,
+static int arginfo_none(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  (void)n;
+  (void)argtypes;
+  return 0;
+}
+
+static int arginfo_int(const struct printf_info *info, size_t n, int *argtypes) {
+  if (n > 0) {
+    int type = PA_INT;
+    if (info->is_long_double)
+      type |= PA_FLAG_LONG_LONG;
+    else if (info->is_long)
+      type |= PA_FLAG_LONG;
+    else if (info->is_short)
+      type |= PA_FLAG_SHORT;
+    argtypes[0] = type;
+  }
+  return 1;
+}
+
+static int arginfo_ptr(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  if (n > 0)
+    argtypes[0] = PA_POINTER;
+  return 1;
+}
+
+static int arginfo_str(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  if (n > 0)
+    argtypes[0] = PA_STRING;
+  return 1;
+}
+
+static int arginfo_char(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  if (n > 0)
+    argtypes[0] = PA_CHAR;
+  return 1;
+}
+
 #ifndef __NO_FLONUM
-  ['f' - 'A'] = fmt_f,
-  ['g' - 'A'] = fmt_g,
+static int arginfo_double(const struct printf_info *info, size_t n, int *argtypes) {
+  if (n > 0) {
+    int type = PA_DOUBLE;
+    if (info->is_long_double)
+      type |= PA_FLAG_LONG_DOUBLE;
+    argtypes[0] = type;
+  }
+  return 1;
+}
+#endif
+
+typedef struct {
+  printf_function *func;
+  printf_arginfo_function *arginfo;
+  printf_arginfo_size_function *arginfo_size;
+} PrintfSpec;
+
+static PrintfSpec table[128] = {
+  ['d'] = {fmt_d, arginfo_int, NULL},
+  ['i'] = {fmt_d, arginfo_int, NULL},
+  ['u'] = {fmt_u, arginfo_int, NULL},
+  ['x'] = {fmt_x, arginfo_int, NULL},
+  ['X'] = {fmt_x, arginfo_int, NULL},
+  ['o'] = {fmt_x, arginfo_int, NULL},
+  ['p'] = {fmt_p, arginfo_ptr, NULL},
+  ['s'] = {fmt_s, arginfo_str, NULL},
+  ['c'] = {fmt_c, arginfo_char, NULL},
+  ['%'] = {fmt_percent, arginfo_none, NULL},
+#ifndef __NO_FLONUM
+  ['f'] = {fmt_f, arginfo_double, NULL},
+  ['F'] = {fmt_f, arginfo_double, NULL},
+  ['e'] = {fmt_f, arginfo_double, NULL},
+  ['E'] = {fmt_f, arginfo_double, NULL},
+  ['g'] = {fmt_f, arginfo_double, NULL},
+  ['G'] = {fmt_f, arginfo_double, NULL},
 #endif
 };
 
+int register_printf_specifier(int spec, printf_function func,
+                              printf_arginfo_size_function arginfo) {
+  if (spec < 0 || spec >= (int)(sizeof(table) / sizeof(*table))) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (func == NULL) {
+    table[spec].func = NULL;
+    table[spec].arginfo = NULL;
+    table[spec].arginfo_size = NULL;
+  } else {
+    table[spec].func = func;
+    table[spec].arginfo = NULL;
+    table[spec].arginfo_size = arginfo;
+  }
+  return 0;
+}
+
+int register_printf_function(int spec, printf_function func,
+                             printf_arginfo_function arginfo) {
+  if (spec < 0 || spec >= (int)(sizeof(table) / sizeof(*table))) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (func == NULL) {
+    table[spec].func = NULL;
+    table[spec].arginfo = NULL;
+    table[spec].arginfo_size = NULL;
+  } else {
+    table[spec].func = func;
+    table[spec].arginfo = arginfo;
+    table[spec].arginfo_size = NULL;
+  }
+  return 0;
+}
+
+typedef union {
+  int i;
+  long l;
+  long long ll;
+  wchar_t wc;
+  void *p;
+  const char *s;
+  const wchar_t *ws;
+#ifndef __NO_FLONUM
+  double d;
+  long double ld;
+#endif
+} PrintfArg;
+
 int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
-  (void)table;
-
-  char buf[PRINTF_BUFSIZ];
-#define bufend  (buf + sizeof(buf))
-  STATIC_ASSERT(sizeof(buf) >= (sizeof(long long) * CHAR_BIT + 2) / 3);
-
   const unsigned char *fmt = (const unsigned char*)fmt_;
   int c, i;
   int o;
@@ -472,16 +574,11 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
       continue;
     }
 
-    bool sizez = false;
     // Handle '%'
     struct printf_info info;
+    memset(&info, 0, sizeof(info));
     info.pad = ' ';
-    info.width = 0;
     info.prec = -1;
-    info.left = false;
-    info.showsign = false;
-    info.alt = false;
-    info.nlong = 0;
 
     c = fmt[++i];
 
@@ -489,11 +586,10 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
       if (c == '+') info.showsign = true;
       else if (c == '-') info.left = true;
       else if (c == '#') info.alt = true;
+      else if (c == ' ') info.space = true;
+      else if (c == '0') info.pad = '0';
+      else if (c == '\'') info.group = true;
       else break;
-      c = fmt[++i];
-    }
-    if (c == '0') {
-      info.pad = '0';
       c = fmt[++i];
     }
     if (c >= '1' && c <= '9') {
@@ -520,143 +616,123 @@ int vfprintf(FILE *fp, const char *fmt_, va_list ap) {
       }
     }
 
-    if (tolower(c) == 'l') {
-      info.nlong = 1;
+    if (c == 'l') {
       c = fmt[++i];
-      if (tolower(c) == 'l') {
-        info.nlong = 2;
+      if (c == 'l') {
+        info.is_long_double = true;
         c = fmt[++i];
+      } else {
+        info.is_long = true;
+      }
+    } else if (c == 'L') {
+      info.is_long_double = true;
+      c = fmt[++i];
+    } else if (c == 'h') {
+      c = fmt[++i];
+      if (c == 'h') {
+        info.is_char = true;
+        c = fmt[++i];
+      } else {
+        info.is_short = true;
       }
     } else if (c == 'z') {
-      sizez = true;
+      if (sizeof(size_t) == sizeof(long))
+        info.is_long = true;
+      else if (sizeof(size_t) == sizeof(long long))
+        info.is_long_double = true;
       c = fmt[++i];
     }
 
     info.spec = c;
-    switch (c) {
-    case 'd': case 'i':
-      {
-        void *args[1];
-        union {
-          int i;
-          long l;
-          long long ll;
-        } x;
-        if (sizez) {
-          x.l = va_arg(ap, ssize_t);
-          info.nlong = 1;
-          args[0] = &x.l;
-        } else {
-          switch (info.nlong) {
-          case 0:   x.i = va_arg(ap, int); args[0] = &x.i; break;
-          case 1:   x.l = va_arg(ap, long); args[0] = &x.l; break;
-          default:  x.ll = va_arg(ap, long long); args[0] = &x.ll; break;  // case 2:
-          }
+    PrintfSpec *spec = (c >= 0 && c < (int)(sizeof(table) / sizeof(*table))) ? &table[c] : NULL;
+    if (spec != NULL && spec->func != NULL) {
+      int argtypes[MAX_PRINTF_ARGS];
+      int argsizes[MAX_PRINTF_ARGS];
+      int nargs = 0;
+      if (spec->arginfo_size != NULL) {
+        nargs = spec->arginfo_size(&info, MAX_PRINTF_ARGS, argtypes, argsizes);
+      } else if (spec->arginfo != NULL) {
+        nargs = spec->arginfo(&info, MAX_PRINTF_ARGS, argtypes);
+      }
+
+      if (nargs < 0 || nargs > MAX_PRINTF_ARGS)
+        return -1;
+
+      PrintfArg argvals[MAX_PRINTF_ARGS];
+      const void *args[MAX_PRINTF_ARGS];
+      for (int j = 0; j < nargs; ++j) {
+        int type = argtypes[j];
+        if ((type & PA_FLAG_PTR) != 0) {
+          argvals[j].p = va_arg(ap, void*);
+          args[j] = &argvals[j].p;
+          continue;
         }
-        o += fmt_d(fp, &info, (const void**)args);
-      }
-      break;
-    case 'u':
-      {
-        void *args[1];
-        union {
-          unsigned int i;
-          unsigned long l;
-          unsigned long long ll;
-        } x;
-        if (sizez) {
-          x.l = va_arg(ap, size_t);
-          info.nlong = 1;
-          args[0] = &x.l;
-        } else {
-          switch (info.nlong) {
-          case 0:   x.i = va_arg(ap, unsigned int); args[0] = &x.i; break;
-          case 1:   x.l = va_arg(ap, unsigned long); args[0] = &x.l; break;
-          default:  x.ll = va_arg(ap, unsigned long long); args[0] = &x.ll; break;  // case 2:
+        switch (type & ~PA_FLAG_MASK) {
+        case PA_INT:
+          if (type & PA_FLAG_LONG_LONG) {
+            argvals[j].ll = va_arg(ap, long long);
+            args[j] = &argvals[j].ll;
+          } else if (type & PA_FLAG_LONG) {
+            argvals[j].l = va_arg(ap, long);
+            args[j] = &argvals[j].l;
+          } else {
+            argvals[j].i = va_arg(ap, int);
+            args[j] = &argvals[j].i;
           }
-        }
-        o += fmt_u(fp, &info, (const void**)args);
-      }
-      break;
-    case 'x': case 'X': case 'o':
-      {
-        void *args[1];
-        union {
-          unsigned int i;
-          unsigned long l;
-          unsigned long long ll;
-        } x;
-        if (sizez) {
-          x.l = va_arg(ap, size_t);
-          info.nlong = 1;
-          args[0] = &x.l;
-        } else {
-          switch (info.nlong) {
-          case 0:   x.i = va_arg(ap, unsigned int); args[0] = &x.i; break;
-          case 1:   x.l = va_arg(ap, unsigned long); args[0] = &x.l; break;
-          default:  x.ll = va_arg(ap, unsigned long long); args[0] = &x.ll; break;  // case 2:
-          }
-        }
-        o += fmt_x(fp, &info, (const void**)args);
-      }
-      break;
-    case 'p':
-      {
-        void *ptr = va_arg(ap, void*);
-        void *args[1];
-        args[0] = &ptr;
-        o += fmt_p(fp, &info, (const void**)args);
-      }
-      break;
-    case 's':
-      {
-        const char *s = va_arg(ap, const char*);
-        if (s == NULL)
-          s = "(null)";
-        void *args[1];
-        args[0] = (void*)s;
-        o += fmt_s(fp, &info, (const void**)args);
-      }
-      break;
-    case 'c':
-      {
-        int c = va_arg(ap, unsigned int);
-        void *args[1];
-        args[0] = &c;
-        o += fmt_c(fp, &info, (const void**)args);
-      }
-      break;
-    // case '%':
-    //   o += fmt_percent(fp, &info, NULL);
-    //   break;
+          break;
+        case PA_CHAR:
+          argvals[j].i = va_arg(ap, int);
+          args[j] = &argvals[j].i;
+          break;
+        case PA_WCHAR:
+          argvals[j].wc = va_arg(ap, wchar_t);
+          args[j] = &argvals[j].wc;
+          break;
+        case PA_STRING:
+          argvals[j].s = va_arg(ap, const char*);
+          args[j] = &argvals[j].s;
+          break;
+        case PA_WSTRING:
+          argvals[j].ws = va_arg(ap, const wchar_t*);
+          args[j] = &argvals[j].ws;
+          break;
+        case PA_POINTER:
+          argvals[j].p = va_arg(ap, void*);
+          args[j] = &argvals[j].p;
+          break;
 #ifndef __NO_FLONUM
-    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G':
-      {
-        void *args[1];
-        union {
-          double d;
-          long double ld;
-        } x;
-        switch (info.nlong) {
-        case 0:   x.d = va_arg(ap, double); args[0] = &x.d; break;
-        default:  x.ld = va_arg(ap, long double); args[0] = &x.ld; break;
-        }
-        o += fmt_f(fp, &info, (const void**)args);
-      }
-      break;
+        case PA_FLOAT:
+        case PA_DOUBLE:
+          if (type & PA_FLAG_LONG_DOUBLE) {
+            argvals[j].ld = va_arg(ap, long double);
+            args[j] = &argvals[j].ld;
+          } else {
+            argvals[j].d = va_arg(ap, double);
+            args[j] = &argvals[j].d;
+          }
+          break;
 #endif
-    default:
-      _fputc('%', fp);
-      ++o;
-      if (c != '%') {
-        // Unknown % sequence.  Print it to draw attention.
-        if (c != '\0') {
-          _fputc(c, fp);
-          ++o;
+        default:
+          argvals[j].p = va_arg(ap, void*);
+          args[j] = &argvals[j].p;
+          break;
         }
       }
-      break;
+
+      int r = spec->func(fp, &info, args);
+      if (r < 0)
+        return -1;
+      o += r;
+      continue;
     }
+
+    // Unknown % sequence.  Print it to draw attention.
+    _fputc('%', fp);
+    ++o;
+    if (c == '\0')
+      break;
+    _fputc(c, fp);
+    ++o;
   }
 
   return o;

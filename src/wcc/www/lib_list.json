@@ -20,6 +20,7 @@
       "libgen.h": "./include/libgen.h",
       "limits.h": "./include/limits.h",
       "math.h": "./include/math.h",
+      "printf.h": "./include/printf.h",
       "setjmp.h": "./include/setjmp.h",
       "stdarg.h": "./include/stdarg.h",
       "stdbool.h": "./include/stdbool.h",

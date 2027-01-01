@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <printf.h>
 
 #include <inttypes.h>  // PRIdMAX, PRIuMAX, PRId64, PRIu64, PRIx64
 #include <stdarg.h>
@@ -94,6 +95,7 @@ TEST(vsnprintf) {
   EXPECT("PaddingOver:12345678", "PaddingOver:%5d", 12345678);
   EXPECT("EndPadding:234  ", "EndPadding:%-5d", 234);
   EXPECT("Precision:0012345", "Precision:%3.7d", 12345);
+  EXPECT("PrecisionSmall:12345", "PrecisionSmall:%.2d", 12345);
   EXPECT("Hex:89ab", "Hex:%x", 0x89ab);
   EXPECT("Octal:755", "Octal:%o", 0755);
   if (sizeof(int) == 4) {
@@ -119,6 +121,7 @@ TEST(vsnprintf) {
   EXPECT("EndPadding:Baz  ", "EndPadding:%-5s", "Baz");
   EXPECT("SubstringRemain:   Fo", "SubstringRemain:%5.5s", "Fo");
   EXPECT("SubstringCut:FooBa", "SubstringCut:%5.5s", "FooBarBaz");
+  EXPECT("SubstringZero:", "SubstringZero:%.0s", "FooBar");
   EXPECT("NullString:(null)", "NullString:%s", NULL);
 
   EXPECT("Param:  Foo", "Param:%*s", 5, "Foo");
@@ -127,6 +130,7 @@ TEST(vsnprintf) {
   EXPECT("Character", "Char%ccter", 'a');
   EXPECT("Nul\0Inserted", "Nul%cInserted", '\0');
   EXPECT("%", "%%", 666);
+  EXPECT("Trail%", "Trail%", 0);
 
   EXPECT("MoreThanBufferSize:12345678901234567890123456789012345678901234567890", "MoreThanBufferSize:%s", "12345678901234567890123456789012345678901234567890");
 
@@ -182,6 +186,103 @@ TEST(vsnprintf) {
   EXPECT("G:2.00000", "G:%#g", 2.0);
   EXPECT("Mixed:1.5e+00 7", "Mixed:%.1e %d", 1.5, 7);
 #endif
+#undef EXPECT
+}
+
+typedef struct {
+  const char *name;
+  int value;
+} Widget;
+
+static int print_widget(FILE *stream, const struct printf_info *info, const void *const *args) {
+  const Widget *w = *(const Widget *const *)args[0];
+  char buf[64];
+  int len = snprintf(buf, sizeof(buf), "<%s:%d>", w->name, w->value);
+  int pad = info->width > len ? info->width - len : 0;
+  int out = 0;
+  if (!info->left) {
+    for (int i = 0; i < pad; ++i)
+      fputc(info->pad, stream), ++out;
+  }
+  out += (int)fwrite(buf, 1, len, stream);
+  if (info->left) {
+    for (int i = 0; i < pad; ++i)
+      fputc(' ', stream), ++out;
+  }
+  return out;
+}
+
+static int print_widget_arginfo(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  if (n > 0)
+    argtypes[0] = PA_POINTER;
+  return 1;
+}
+
+static int print_binary(FILE *stream, const struct printf_info *info, const void *const *args) {
+  unsigned int v = *(const unsigned int*)args[0];
+  char buf[40];
+  char *p = buf + sizeof(buf);
+  *(--p) = '\0';
+  do {
+    *(--p) = (char)('0' + (v & 1));
+    v >>= 1;
+  } while (v != 0);
+  int out = 0;
+  if (info->alt) {
+    out += (int)fwrite("0b", 1, 2, stream);
+  }
+  size_t len = (size_t)((buf + sizeof(buf) - 1) - p);
+  out += (int)fwrite(p, 1, len, stream);
+  return out;
+}
+
+static int print_binary_arginfo(const struct printf_info *info, size_t n, int *argtypes,
+                                int *size) {
+  (void)info;
+  (void)size;
+  if (n > 0)
+    argtypes[0] = PA_INT;
+  return 1;
+}
+
+static int print_pair(FILE *stream, const struct printf_info *info, const void *const *args) {
+  (void)info;
+  int a = *(const int*)args[0];
+  int b = *(const int*)args[1];
+  return fprintf(stream, "(%d,%d)", a, b);
+}
+
+static int print_pair_arginfo(const struct printf_info *info, size_t n, int *argtypes) {
+  (void)info;
+  if (n > 0) argtypes[0] = PA_INT;
+  if (n > 1) argtypes[1] = PA_INT;
+  return 2;
+}
+
+TEST(register_printf_function) {
+#define EXPECT(expected, fmt, ...)  expect_vsnprintf(expected, sizeof(expected)-1, fmt, __VA_ARGS__)
+  EXPECT_EQ(-1, register_printf_function(-1, print_widget, print_widget_arginfo));
+  EXPECT_EQ(-1, register_printf_function(128, print_widget, print_widget_arginfo));
+
+  EXPECT_EQ(0, register_printf_function('W', print_widget, print_widget_arginfo));
+  Widget w = {"foo", 42};
+  EXPECT("Widget:<foo:42>", "Widget:%W", &w);
+  EXPECT("Pad:   <foo:42>", "Pad:%11W", &w);
+  EXPECT("Left:<foo:42>   |", "Left:%-11W|", &w);
+
+  EXPECT_EQ(0, register_printf_specifier('b', print_binary, print_binary_arginfo));
+  EXPECT("Bin:101010", "Bin:%b", 42);
+  EXPECT("BinAlt:0b101010", "BinAlt:%#b", 42);
+
+  EXPECT_EQ(0, register_printf_function('P', print_pair, print_pair_arginfo));
+  EXPECT("Pair:(10,20)!", "Pair:%P!", 10, 20);
+
+  // Unregister
+  EXPECT_EQ(0, register_printf_function('W', NULL, NULL));
+  EXPECT_EQ(0, register_printf_specifier('b', NULL, NULL));
+  EXPECT_EQ(0, register_printf_function('P', NULL, NULL));
+  EXPECT("Unreg:%W", "Unreg:%W", 0);
 #undef EXPECT
 }
 
