@@ -150,26 +150,17 @@ static void glue(Vector *ls, const Vector *rs) {
 }
 
 static Token *stringize(const Vector *arg) {
+  static const char DQUOTE[] = "\"";
   StringBuffer sb;
   sb_init(&sb);
+  sb_append(&sb, DQUOTE, NULL);
   for (int i = 0; i < arg->len; ++i) {
     const Token *tok = arg->data[i];
-    sb_append(&sb, tok->begin, tok->end);
+    escape_string(tok->begin, tok->end - tok->begin, &sb);
   }
-  char *str = sb_to_string(&sb);
-  size_t len = strlen(str);
-
-  sb_clear(&sb);
-  static const char DQUOTE[] = "\"";
-  sb_append(&sb, DQUOTE, NULL);
-  escape_string(str, len, &sb);
   sb_append(&sb, DQUOTE, NULL);
   const char *escaped = sb_to_string(&sb);
-
-  Token *tok = alloc_token(TK_STR, NULL, escaped, NULL);
-  tok->str.buf = str + 1;
-  tok->str.len = len + (-2 /*for ""*/ + 1 /*for \0*/);
-  return tok;
+  return alloc_token(TK_STR, NULL, escaped, NULL);
 }
 
 static void hsadd(HideSet *hs, Vector *ts) {
