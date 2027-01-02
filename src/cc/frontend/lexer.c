@@ -168,7 +168,7 @@ static enum TokenKind reserved_word(const Name *name) {
 static int backslash(int c, bool is_wide, const char **pp) {
   switch (c) {
   case '0':
-    if (!isoctal((*pp)[1]))
+    if (!isoctal((unsigned char)(*pp)[1]))
       return '\0';
     // Fallthrough
   case '1': case '2': case '3': case '4': case '5': case '6': case '7':
@@ -191,7 +191,7 @@ static int backslash(int c, bool is_wide, const char **pp) {
       const char *p = *pp + 1;
       int vv = 0;
       for (int i = 0, n = is_wide ? 8 : 2; i < n; ++i, ++p) {
-        int v = xvalue(*p);
+        int v = xvalue((unsigned char)*p);
         if (v < 0)
           break;  // TODO: Error
         vv = (vv << 4) | v;
@@ -263,7 +263,7 @@ const char *get_lex_p(void) {
 
 static int scan_linemarker(const char *line, long *pnum, char **pfn, int *pflag) {
   const char *p = line;
-  if (p[0] != '#' || !isspace(p[1]))
+  if (p[0] != '#' || !isspace((unsigned char)p[1]))
     return 0;
   p = skip_whitespaces(p + 2);
 
@@ -273,7 +273,7 @@ static int scan_linemarker(const char *line, long *pnum, char **pfn, int *pflag)
   if (next > p) {
     ++n;
     *pnum = num;
-    if (isspace(*next) && (p = skip_whitespaces(next), *p == '"')) {
+    if (isspace((unsigned char)*next) && (p = skip_whitespaces(next), *p == '"')) {
       p += 1;
       const char *q = strchr(p, '"');
       if (q != NULL) {
@@ -281,7 +281,7 @@ static int scan_linemarker(const char *line, long *pnum, char **pfn, int *pflag)
         *pfn = strndup(p, q - p);
         p = q + 1;
 
-        if (isspace(*p)) {
+        if (isspace((unsigned char)*p)) {
           p = skip_whitespaces(p);
           next = p;
           int flag = strtol(next, (char**)&next, 10);
@@ -395,7 +395,7 @@ static Token *read_flonum(const char **pp, int base) {
 #endif
   enum { FLOAT, DOUBLE, LDOUBLE };
   int kind = DOUBLE;
-  switch (tolower(*next)) {
+  switch (tolower((unsigned char)*next)) {
   case 'f':
     kind = FLOAT;
     ++next;
@@ -415,7 +415,7 @@ static Token *read_flonum(const char **pp, int base) {
     // Check exponent part exists.
     const char *q;
     for (q = start; q < next; ++q) {
-      if (tolower(*q) == 'p')
+      if (tolower((unsigned char)*q) == 'p')
         break;
     }
     if (q >= next) {
@@ -432,7 +432,7 @@ static Token *read_num(const char **pp) {
   int base = 10;
   int flag = 0;
   if (*p == '0') {
-    char c = tolower(p[1]);
+    int c = tolower((unsigned char)p[1]);
     if (c == 'x') {
       base = 16;
       flag = TKF_KIND_HEX;
@@ -456,9 +456,9 @@ static Token *read_num(const char **pp) {
     lex_error(p, "Illegal literal");
 
 #ifndef __NO_FLONUM
-  if (base == 16 && (*p == '.' || tolower(*p) == 'p'))
+  if (base == 16 && (*p == '.' || tolower((unsigned char)*p) == 'p'))
     return read_flonum(pp, 16);
-  if (*p == '.' || tolower(*p) == 'e') {
+  if (*p == '.' || tolower((unsigned char)*p) == 'e') {
     if (base != 10)
       lex_error(p, "Illegal literal");
     return read_flonum(pp, 10);
@@ -466,7 +466,7 @@ static Token *read_num(const char **pp) {
 #endif
   int unsigned_count = 0, long_count = 0;
   for (;; ++p) {
-    int c = tolower(*p);
+    int c = tolower((unsigned char)*p);
     if (c == 'u') {
       ++unsigned_count;
       if (unsigned_count > 1)
@@ -737,10 +737,10 @@ static Token *get_token(void) {
     tok = read_char(&p);
   } else if (*p == '"') {
     tok = read_string(&p);
-  } else if (isdigit(*p)) {
+  } else if (isdigit((unsigned char)*p)) {
     tok = read_num(&p);
 #ifndef __NO_FLONUM
-  } else if (*p == '.' && isdigit(p[1])) {
+  } else if (*p == '.' && isdigit((unsigned char)p[1])) {
     tok = read_flonum(&p, 10);
 #endif
   } else if ((tok = get_op_token(&p)) != NULL) {
@@ -761,8 +761,8 @@ static Token *get_token(void) {
 
       assert(*p != '\0');
       const char *q = p + 1;
-      if (isutf8first(*p)) {
-        for (; isutf8follow(*q); ++q)
+      if (isutf8first((unsigned char)*p)) {
+        for (; isutf8follow((unsigned char)*q); ++q)
           ;
       }
       tok = alloc_token(PPTK_OTHERCHAR, lexer.line, p, q);

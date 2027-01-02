@@ -200,7 +200,7 @@ static enum RegType find_register(const char **pp, unsigned int flag) {
     for (int j = 0, n = kRegistersCount[i]; j < n; ++j) {
       const char *name = regs[j].name;
       size_t n = strlen(name);
-      if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+      if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
         *pp = p + n;
         return regs[j].reg;
       }
@@ -214,7 +214,7 @@ static enum CondType find_cond(const char **pp) {
   for (int i = 0; i < (int)ARRAY_SIZE(kCondTable); ++i) {
     const char *name = kCondTable[i];
     size_t n = strlen(name);
-    if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+    if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
       *pp = p + n;
       return i;
     }
@@ -237,7 +237,7 @@ static int parse_label_postfix(ParseInfo *parser) {
   for (size_t i = 0; i < ARRAY_SIZE(kPostfixes); ++i) {
     const char *name = kPostfixes[i].name;
     size_t n = strlen(name);
-    if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+    if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
       parser->p = p + n;
       return kPostfixes[i].flag;
     }
@@ -336,10 +336,10 @@ static unsigned int parse_indirect_register(ParseInfo *parser, Operand *operand)
         for (int i = 0; i < (int)ARRAY_SIZE(kExtendTable); ++i) {
           const char *name = kExtendTable[i];
           size_t n = strlen(name);
-          if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+          if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
             extend = i + 1;
             p += n;
-            if (isspace(*p) && (p = skip_whitespaces(p + 1), *p == '#')) {
+            if (isspace((unsigned char)*p) && (p = skip_whitespaces(p + 1), *p == '#')) {
               p = p + 1;
               int64_t imm;
               if (immediate(&p, &imm)) {
@@ -428,13 +428,13 @@ static bool parse_extend(ParseInfo *parser, Operand *operand) {
   for (int i = 0; i < (int)ARRAY_SIZE(table); ++i) {
     const char *ex = table[i];
     size_t n = strlen(ex);
-    if (strncasecmp(p, ex, n) == 0 && !is_label_chr(p[n])) {
+    if (strncasecmp(p, ex, n) == 0 && !is_label_chr((unsigned char)p[n])) {
       p += n;
       operand->type = EXTEND;
       operand->extend.option = i;
       operand->extend.imm = 0;
       int64_t imm = 0;
-      if (isspace(*p) && (p = skip_whitespaces(p), *p == '#')) {
+      if (isspace((unsigned char)*p) && (p = skip_whitespaces(p), *p == '#')) {
         ++p;
         if (!immediate(&p, &imm))
           parse_error(parser, "immediate value expected");

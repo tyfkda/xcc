@@ -3,7 +3,9 @@
 #include "stdbool.h"
 #include "string.h"
 
-extern bool _parse_sign(const char **pp);
+extern bool _parse_sign(const unsigned char **pp);
+extern unsigned long long _strtoull_sub(const unsigned char *p, const unsigned char **pp, int base,
+                                        unsigned long long max);
 
 #ifndef __NO_FLONUM
 static double ipow(double base, long x) {
@@ -16,10 +18,10 @@ static double ipow(double base, long x) {
   return result;
 }
 
-static double strtod_i(const char *p, const char **pp) {
+static double strtod_i(const unsigned char *p, const unsigned char **pp) {
   double result = 0;
   for (;; ++p) {
-    char c = *p;
+    unsigned char c = *p;
     if (!(c >= '0' && c <= '9'))
       break;
     result = result * 10 + (c - '0');
@@ -35,7 +37,7 @@ static double strtod_i(const char *p, const char **pp) {
 // doubles, so the one multiply or divide rounds correctly (Clinger's fast
 // path). The old digit-by-digit sum read 0.15 as 0.15000000000000002.
 // Longer or more extreme numbers are only approximated.
-static double strtod_dec(const char *p, const char **pp) {
+static double strtod_dec(const unsigned char *p, const unsigned char **pp) {
   unsigned long long mantissa = 0;
   int digits = 0, exp10 = 0;
   bool any = false;
@@ -50,7 +52,7 @@ static double strtod_dec(const char *p, const char **pp) {
     }
   }
   if (*p == '.') {
-    const char *q = p + 1;
+    const unsigned char *q = p + 1;
     for (; *q >= '0' && *q <= '9'; ++q) {
       any = true;
       if (digits < 19) {
@@ -68,9 +70,9 @@ static double strtod_dec(const char *p, const char **pp) {
     return 0;
   }
   if (tolower(*p) == 'e') {
-    const char *q = p + 1;
+    const unsigned char *q = p + 1;
     bool neg2 = _parse_sign(&q);
-    const char *start = q;
+    const unsigned char *start = q;
     long e = 0;
     for (; *q >= '0' && *q <= '9'; ++q)
       if (e < 100000)
@@ -94,18 +96,18 @@ static double strtod_dec(const char *p, const char **pp) {
   return m * ipow(10, exp10);
 }
 
-#define strtod_h(p, pp)  strtoull(p, (char**)(pp), 16)
+#define strtod_h(p, pp)  _strtoull_sub(p, pp, 16, -1ULL)
 
-static double strtod_hex(const char *p, const char **pp) {
+static double strtod_hex(const unsigned char *p, const unsigned char **pp) {
   double result = strtod_h(p, &p);
   if (*p == '.') {
-    const char *q = p + 1;
+    const unsigned char *q = p + 1;
     unsigned long long frac = strtod_h(q, &p);
     long order = p - q;
     result += frac * ipow(1.0f / 16, order);
   }
   if (tolower(*p) == 'p') {
-    const char *q = p + 1;
+    const unsigned char *q = p + 1;
     bool neg2 = _parse_sign(&q);
     double order = strtod_i(q, &p);
     if (q == p) {
@@ -123,8 +125,8 @@ static double strtod_hex(const char *p, const char **pp) {
 }
 
 double strtod(const char *restrict p_, char **restrict pp) {
-  const char *p = p_;
-  const char *orig = p;
+  const unsigned char *p = (const unsigned char*)p_;
+  const unsigned char *orig = p;
 
   for (; isspace(*p); ++p)
     ;
@@ -142,7 +144,7 @@ double strtod(const char *restrict p_, char **restrict pp) {
   for (int i = 0; i < (int)(sizeof(CONST) / sizeof(*CONST)); ++i) {
     const char *str = CONST[i].str;
     size_t len = strlen(str);
-    if (strncmp(p, str, len) == 0) {
+    if (strncmp((const char*)p, str, len) == 0) {
       p += len;
       if (pp != 0)
         *pp = (char*)p;
@@ -150,7 +152,7 @@ double strtod(const char *restrict p_, char **restrict pp) {
     }
   }
 
-  const char *op;
+  const unsigned char *op;
   double result;
   if (p[0] == '0' && tolower(p[1]) == 'x') {
     op = p += 2;

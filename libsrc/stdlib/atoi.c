@@ -3,7 +3,7 @@
 #include "stdbool.h"
 
 int atoi(const char *s) {
-  for (; isspace(*s); ++s)
+  for (; isspace((unsigned char)*s); ++s)
     ;
 
   bool negative = false;

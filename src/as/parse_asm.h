@@ -177,8 +177,8 @@ typedef struct {
 
 Value calc_expr(Table *label_table, const Expr *expr);
 
-bool is_label_first_chr(char c);
-bool is_label_chr(char c);
+bool is_label_first_chr(int c);
+bool is_label_chr(int c);
 
 #define LF_GLOBAL    (1 << 0)
 #define LF_DEFINED   (1 << 1)

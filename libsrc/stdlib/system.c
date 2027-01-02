@@ -9,7 +9,8 @@
 #include "sys/wait.h"
 
 static bool extract_argument(char **pp, char quote) {
-  char *p = *pp, *q = p, c;
+  char *p = *pp, *q = p;
+  unsigned char c;
   bool result = true;
   for (;;) {
     c = *p;
@@ -44,7 +45,7 @@ static int run_command(const char *command) {
   if (dup != NULL) {
     int n = 0;
     for (char *p = dup;; ) {
-      while (isspace(*p))
+      while (isspace((unsigned char)*p))
         *p++ = '\0';
       if (*p == '\0')
         break;

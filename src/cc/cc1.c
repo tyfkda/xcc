@@ -96,7 +96,7 @@ int main(int argc, char *argv[]) {
       if (optarg == NULL) {
         cc_flags.optimize_level = 2;
       } else {
-        char c = optarg[0];
+        unsigned char c = optarg[0];
         switch (c) {
         case '0':
         case '1':

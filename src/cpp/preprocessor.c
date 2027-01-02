@@ -56,7 +56,7 @@ static char *fullpath(const char *filename) {
 
 static const char *keyword(const char *s, const char *word) {
   size_t len = strlen(word);
-  if (strncmp(s, word, len) != 0 || isalnum_(s[len]))
+  if (strncmp(s, word, len) != 0 || isalnum_((unsigned char)s[len]))
     return NULL;
   return skip_whitespaces(s + len);
 }
@@ -274,7 +274,7 @@ char *find_include_file(const char **pp, Stream *stream, bool is_next) {
 
   for (;;) {
     p = skip_whitespaces(p);
-    char c = *p;
+    unsigned char c = *p;
     if (c == '"' || c == '<' || c == '\0' || !isalnum_(c))
       break;
 
@@ -766,7 +766,7 @@ static const char *process_directive(PreprocessFile *ppf, const char *line) {
   if (directive == NULL)
     return line;
 
-  if (isdigit(*directive)) {
+  if (isdigit((unsigned char)*directive)) {
     // Assume linemarkers: output as is.
     OUTPUT_PPLINE("%s\n", line);
     return NULL;

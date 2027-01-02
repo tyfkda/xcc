@@ -166,7 +166,7 @@ static enum DirectiveType find_directive(const char *p, size_t n) {
 }
 
 bool immediate(const char **pp, int64_t *value) {
-  const char *p = *pp;
+  const unsigned char *p = (const unsigned char*)*pp;
   bool negative = false;
   if (*p == '-') {
     negative = true;
@@ -175,12 +175,11 @@ bool immediate(const char **pp, int64_t *value) {
 
   int base = 10;
   if (*p == '0') {
-    char c = tolower(p[1]);
+    int c = tolower(p[1]);
     if (c == 'x') {
       base = 16;
       p += 2;
-      c = tolower(*p);
-      if (!isxdigit(c))
+      if (!isxdigit(*p))
         return false;
     } else if (isdigit(c)) {
       if (c >= '8')
@@ -188,21 +187,22 @@ bool immediate(const char **pp, int64_t *value) {
       base = 8;
     }
   }
-  const char *q = p;
-  unsigned long long val = strtoull(p, (char**)&p, base);
-  if (p == q)
+  const char *q = (const char*)p;
+  char *r;
+  unsigned long long val = strtoull(q, &r, base);
+  if (r == q)
     return false;
 
   *value = negative ? -val : val;
-  *pp = p;
+  *pp = r;
   return true;
 }
 
-bool is_label_first_chr(char c) {
+bool is_label_first_chr(int c) {
   return isalpha(c) || c == '_' || c == '.';
 }
 
-bool is_label_chr(char c) {
+bool is_label_chr(int c) {
   return is_label_first_chr(c) || isdigit(c);
 }
 
@@ -277,12 +277,12 @@ static const Name *parse_section_name(ParseInfo *parser) {
   const char *p = parser->p;
   const char *start = p;
 
-  if (!is_label_first_chr(*p))
+  if (!is_label_first_chr((unsigned char)*p))
     return NULL;
 
   do {
     ++p;
-  } while (isalnum_(*p) || *p == '.');
+  } while (isalnum_((unsigned char)*p) || *p == '.');
   parser->p = p;
   return alloc_name(start, p, false);
 }
@@ -337,7 +337,7 @@ static Token *read_flonum(ParseInfo *parser, int base) {
     // Check exponent part exists.
     const char *q;
     for (q = start; q < next; ++q) {
-      if (tolower(*q) == 'p')
+      if (tolower((unsigned char)*q) == 'p')
         break;
     }
     if (q >= next) {
@@ -353,19 +353,19 @@ static const Token *fetch_token(ParseInfo *parser) {
   static const Token kTokEOF = {.kind = TK_EOF};
   const char *start = skip_whitespaces(parser->p);
   const char *p = start;
-  char c = *p;
+  unsigned char c = *p;
   switch (c) {
   case '\0':
     return &kTokEOF;
   case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
     {
       int base = 10;
-      if (c == '0' && tolower(p[1]) == 'x') {
+      if (c == '0' && tolower((unsigned char)p[1]) == 'x') {
 #ifndef __NO_FLONUM
         if (c == '.')  // Hex float literal.
           return read_flonum(parser, 16);
 #endif
-        if (isxdigit(p[2])) {
+        if (isxdigit((unsigned char)p[2])) {
           p += 2;
           base = 16;
         }
@@ -373,7 +373,7 @@ static const Token *fetch_token(ParseInfo *parser) {
       char *q;
       unsigned long long v = strtoull(p, &q, base);
 #ifndef __NO_FLONUM
-      if (*q == '.' || tolower(*q) == 'e') {
+      if (*q == '.' || tolower((unsigned char)*q) == 'e') {
         parser->p = p;
         return read_flonum(parser, 10);
       }
@@ -409,7 +409,7 @@ static const Token *fetch_token(ParseInfo *parser) {
     }
 #ifndef __NO_FLONUM
   case '.':
-    if (isdigit(p[1])) {
+    if (isdigit((unsigned char)p[1])) {
       parser->p = p;
       return read_flonum(parser, 10);
     }
@@ -596,9 +596,9 @@ static /*enum RawOpcode*/int find_raw_opcode(ParseInfo *parser) {
   const char *p = parser->p;
   const char *start = p;
 
-  while (isalnum(*p) || *p == '.')
+  while (isalnum((unsigned char)*p) || *p == '.')
     ++p;
-  if (*p == '\0' || isspace(*p)) {
+  if (*p == '\0' || isspace((unsigned char)*p)) {
     size_t n = p - start;
     for (int i = 0; ; ++i) {
       const char *name = kRawOpTable[i];
@@ -719,7 +719,7 @@ static char unescape_char(ParseInfo *parser) {
       int x = 0;
       --p;
       for (int i = 0; i < 3; ++i, ++p) {  // "The numeric code is 3 octal digits."
-        char cc = *p;
+        unsigned char cc = *p;
         if (!isdigit(cc))
           break;
         x = (x << 3) | (cc - '0');
@@ -731,7 +731,7 @@ static char unescape_char(ParseInfo *parser) {
     {
       int x = 0;
       for (;; ++p) {  // "All trailing hex digits are combined."
-        int v = xvalue(*p);
+        int v = xvalue((unsigned char)*p);
         if (v < 0)
           break;  // TODO: Error
         x = (x << 4) | v;

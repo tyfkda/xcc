@@ -46,7 +46,7 @@ int isoctal(int c) {
   return '0' <= c && c <= '7';
 }
 
-int xvalue(char c) {
+int xvalue(int c) {
   return ('0' <= c && c <= '9')   ? c - '0'
          : ('A' <= c && c <= 'F') ? c - ('A' - 10)
          : ('a' <= c && c <= 'f') ? c - ('a' - 10)
@@ -349,7 +349,7 @@ bool is_im32(int64_t x) {
 }
 
 const char *skip_whitespaces(const char *s) {
-  while (isspace(*s))
+  while (isspace((unsigned char)*s))
     ++s;
   return s;
 }
@@ -692,11 +692,12 @@ void escape_string(const char *str, size_t size, StringBuffer *sb) {
   const char *end = str + size;
   bool hex = false;
   for (s = p = str; p < end; ++p) {
+    unsigned char c = *p;
     const char *e;
-    if (hex && isxdigit(*p)) {
-      e = escape_hex(*p);
+    if (hex && isxdigit(c)) {
+      e = escape_hex(c);
     } else {
-      e = escape(*p);
+      e = escape(c);
       if (e == NULL) {
         hex = false;
         continue;

@@ -179,7 +179,7 @@ static enum RegType find_register(const char **pp) {
   for (int i = 0; i < (int)ARRAY_SIZE(kRegisters); ++i) {
     const char *name = kRegisters[i].name;
     size_t n = strlen(name);
-    if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+    if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
       *pp = p + n;
       return kRegisters[i].reg;
     }
@@ -190,7 +190,7 @@ static enum RegType find_register(const char **pp) {
 static enum RegXmmType find_xmm_register(const char **pp) {
   const char *p = *pp;
   const char *q;
-  for (q = p; isalnum(*q); ++q)
+  for (q = p; isalnum((unsigned char)*q); ++q)
     ;
   size_t l = q - p;
 
@@ -266,7 +266,7 @@ static int parse_label_postfix(ParseInfo *parser) {
   for (size_t i = 0; i < ARRAY_SIZE(kPostfixes); ++i) {
     const char *name = kPostfixes[i].name;
     size_t n = strlen(name);
-    if (strncasecmp(p, name, n) == 0 && !is_label_chr(p[n])) {
+    if (strncasecmp(p, name, n) == 0 && !is_label_chr((unsigned char)p[n])) {
       parser->p = p + n;
       return kPostfixes[i].flag;
     }

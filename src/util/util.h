@@ -25,7 +25,7 @@ int isalnum_(int c);
 int isutf8first(int c);
 int isutf8follow(int c);
 int isoctal(int c);
-int xvalue(char c);
+int xvalue(int c);
 bool starts_with(const char *str, const char *prefix);
 int most_significant_bit(size_t x);
 void *read_or_die(FILE *fp, void *buf, long offset, size_t size, const char *msg);
