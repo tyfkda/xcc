@@ -1376,10 +1376,10 @@ static Function *generate_dtor_caller_func(Vector *dtors) {
   Scope *scope = enter_scope(func);
   scope->vars = top_vars;
 
-  // Construct function body: call destructors.
+  // Construct function body: call destructors in reverse order.
   Stmt *block = func->body_block = new_stmt_block(NULL, scope);
   Vector *stmts = block->block.stmts;
-  for (int i = 0; i < dtors->len; ++i) {
+  for (int i = dtors->len - 1; i >= 0; --i) {
     Function *dtor = dtors->data[i];
     const Token *token = NULL;
     Vector *args = new_vector();

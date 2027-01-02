@@ -12,8 +12,8 @@ extern void (*__fini_array_start []) (void);  // __attribute__((weak));
 extern void (*__fini_array_end []) (void);  // __attribute__((weak));
 
 static void call_fini_funcs(void) {
-  for (void (**pp)(void) = __fini_array_start; pp < __fini_array_end; ++pp)
-    (*pp)();
+  for (void (**pp)(void) = __fini_array_end; pp > __fini_array_start; )
+    (*--pp)();
 }
 
 static void start2(int argc, char *argv[], char *env[]) {
