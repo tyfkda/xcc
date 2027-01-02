@@ -102,6 +102,39 @@ TEST(all) {
     EXPECT_FALSE(x < -2147483648LL);  // 0xFFFFFFFF80000000
     EXPECT_FALSE(2147483647LL < x);
   }
+  {
+    volatile uint64_t x = 0x100001234ULL;
+    uint64_t aligned = ((x - 0x100000000ULL) + 16383ULL) & ~16383ULL;
+    EXPECT_EQ(0x4000ULL, aligned);
+
+    volatile uint64_t a = 0xFFFFFFFF00003FFFULL;
+    EXPECT_EQ(0xFFFFFFFFU, a >> 32);
+    EXPECT_EQ(0x00003FFFU, a & 0xFFFFFFFFU);
+
+    volatile uint64_t b = 0xFFFFFFFF00000000ULL;
+    EXPECT_EQ(0xFFFFFFFFU, b >> 32);
+    EXPECT_EQ(0x00000000U, b & 0xFFFFFFFFU);
+
+    volatile uint64_t c = 0xFFFF800000000000ULL;
+    EXPECT_EQ(0xFFFF8000U, c >> 32);
+    EXPECT_EQ(0x00000000U, c & 0xFFFFFFFFU);
+
+    volatile uint64_t d = 0xFFFF7FFFFFFFFFFFULL;
+    EXPECT_EQ(0xFFFF7FFFU, d >> 32);
+    EXPECT_EQ(0xFFFFFFFFU, d & 0xFFFFFFFFU);
+
+    volatile uint64_t e = 0x0000800000000000ULL;
+    EXPECT_EQ(0x00008000U, e >> 32);
+    EXPECT_EQ(0x00000000U, e & 0xFFFFFFFFU);
+
+    volatile uint64_t f = 0x8000000000000000ULL;
+    EXPECT_EQ(0x80000000U, f >> 32);
+    EXPECT_EQ(0x00000000U, f & 0xFFFFFFFFU);
+
+    volatile uint64_t g = 0xFFFFFFFF7FFFFFFFULL;
+    EXPECT_EQ(0xFFFFFFFFU, g >> 32);
+    EXPECT_EQ(0x7FFFFFFFU, g & 0xFFFFFFFFU);
+  }
   EXPECT("escape sequence octal", 28, '\034');
   EXPECT("escape sequence hex", 27, '\x1b');
   EXPECT("escape sequence question", '?', '\?');

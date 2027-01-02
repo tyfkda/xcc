@@ -272,10 +272,6 @@ static inline bool is_im13_addsubimm(int64_t x) {
   return x <= ((1L << 12) - 1) && x >= (-(1L << 12) + 1);
 }
 
-static inline bool is_im48(int64_t x) {
-  return x <= ((1L << 47) - 1) && x >= -(1L << 47);
-}
-
 void mov_immediate(const char *dst, int64_t value, bool b64, bool is_unsigned) {
   // TODO: Investigate available immediate value range.
   // It looks the architecture can take more than 16-bit immediate.
@@ -294,10 +290,11 @@ void mov_immediate(const char *dst, int64_t value, bool b64, bool is_unsigned) {
       uint32_t u = value;
       MOVK(dst, IM(u >> 16), _LSL(16));
     } else {
-      MOVK(dst, IM((value >> 16) & 0xffff), _LSL(16));
-      MOVK(dst, IM((value >> 32) & 0xffff), _LSL(32));
-      if (!is_im48(value))
-        MOVK(dst, IM((value >> 48) & 0xffff), _LSL(48));
+      MOVK(dst, IM(((uint64_t)value >> 16) & 0xffff), _LSL(16));
+      MOVK(dst, IM(((uint64_t)value >> 32) & 0xffff), _LSL(32));
+      uint64_t top = ((uint64_t)value >> 48) & 0xffff;
+      if (top != (l < 0 ? 0xffffU : 0U))
+        MOVK(dst, IM(top), _LSL(48));
     }
   }
 }
