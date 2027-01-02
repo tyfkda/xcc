@@ -43,7 +43,7 @@ static int run_command(const char *command) {
   char **args = NULL;
   int result = 0;
   if (dup != NULL) {
-    int n = 0;
+    int n = 0, capacity = 0;
     for (char *p = dup;; ) {
       while (isspace((unsigned char)*p))
         *p++ = '\0';
@@ -57,10 +57,14 @@ static int run_command(const char *command) {
         ++p;
       }
 
-      void *newargs = realloc(args, sizeof(*args) * (n + 1));
-      if (newargs == NULL)
-        break;
-      args = newargs;
+      if (n + 1 >= capacity) {
+        int new_capacity = capacity > 0 ? capacity * 2 : 8;
+        void *newargs = realloc(args, sizeof(*args) * new_capacity);
+        if (newargs == NULL)
+          break;
+        args = newargs;
+        capacity = new_capacity;
+      }
       args[n++] = p;
 
       if (!extract_argument(&p, quote))
